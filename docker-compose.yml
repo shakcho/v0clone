@@ -1,0 +1,42 @@
+services:
+  # PostgreSQL Database (standard image for simplicity)
+  postgres:
+    image: postgres:15-alpine
+    container_name: v0-postgres
+    restart: unless-stopped
+    ports:
+      - "54322:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/init:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # pgAdmin (optional - Database GUI)
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: v0-pgadmin
+    restart: unless-stopped
+    ports:
+      - "54323:80"
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@v0.local
+      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  pgadmin_data:

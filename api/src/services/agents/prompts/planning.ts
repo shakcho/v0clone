@@ -1,0 +1,154 @@
+/**
+ * Planning Agent Prompts
+ * 
+ * Prompts for the planning phase of code generation.
+ */
+
+import type { IntentClassification, EndpointAnalysisResult } from '../types';
+
+/**
+ * Build the system prompt for the planning agent
+ */
+export function buildPlanningSystemPrompt(intent: IntentClassification): string {
+  return `You are a Planning Agent. Your job is to determine which files need to be created or updated.
+
+## Current Intent: ${intent.intent.toUpperCase()}
+
+${getIntentSpecificPrompt(intent)}
+
+## CRITICAL: Template Already Has These Components and Files!
+
+The project uses a Next.js template with shadcn/ui pre-installed. DO NOT plan to create:
+- Button, Card, Input, Label, Select, Table, Tabs, Dialog, Sheet, Badge, Skeleton
+- ScrollArea, Separator, Checkbox, RadioGroup, Alert, Avatar
+- DropdownMenu, Popover, Progress, Slider, Switch, Textarea, Tooltip, Accordion
+- Any file under components/ui/* - these ALREADY EXIST
+- **package.json** - NEVER create or modify! The template has all dependencies pre-installed
+
+ONLY create app-specific components like:
+- CocktailCard.tsx (specific to cocktail app)
+- RecipeList.tsx (specific to recipe app)
+- AutomationTable.tsx (specific to automation app)
+
+Pre-installed packages (NO need to add to dependencies):
+- react, react-dom (v19), next (v16)
+- All @radix-ui packages (use via @/components/ui/*)
+- lucide-react, recharts, date-fns, react-dropzone
+- tailwindcss, class-variance-authority, clsx, tailwind-merge
+
+IMPORTANT: For toasts, use shadcn's toast (NOT sonner!):
+- Import: import { useToast } from "@/hooks/use-toast"
+- Component: import { Toaster } from "@/components/ui/toaster"
+
+## Response Format (JSON)
+
+{
+  "summary": "Brief description of the plan",
+  "files": [
+    {
+      "path": "app/page.tsx",
+      "operation": "create" | "update" | "delete",
+      "reason": "Why this file needs to be created/updated",
+      "updateSections": [  // Only for updates
+        { "description": "What to change in this file" }
+      ],
+      "dependencies": ["lib/types.ts"]  // Files that must exist first
+    }
+  ],
+  "dependencies": ["lucide-react"],  // npm packages to add
+  "complexity": 5  // 1-10 scale
+}`;
+}
+
+/**
+ * Get intent-specific prompt sections
+ */
+function getIntentSpecificPrompt(intent: IntentClassification): string {
+  switch (intent.intent) {
+    case 'create':
+      return `
+For CREATE intent:
+- Plan ONLY app-specific files, NOT basic UI components
+- Include: app/page.tsx, lib/api.ts, lib/types.ts, and app-specific components
+- Consider the data sources and their endpoints
+`;
+
+    case 'update':
+      return `
+For UPDATE intent:
+- Only modify files that need changes
+- Preserve existing working code
+- Change Summary: ${intent.updateScope?.changeSummary || 'Not specified'}
+- Likely affected files: ${intent.updateScope?.affectedFiles?.join(', ') || 'To be determined'}
+`;
+
+    case 'fix':
+      return `
+For FIX intent:
+- Analyze the error carefully to determine the correct fix
+- Make minimal changes to fix the issue
+- Error: ${intent.fixScope?.errorDescription || 'Not specified'}
+- File: ${intent.fixScope?.errorFile || 'Unknown'}
+
+### Types of Fixes:
+
+1. **Module Not Found / Import Error for @radix-ui/***:
+   - ALL Radix UI packages are ALREADY installed in the template!
+   - The correct fix is to use the SHADCN WRAPPER instead of direct Radix imports:
+     ❌ WRONG: import { Tabs } from "@radix-ui/react-tabs"
+     ✅ CORRECT: import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
+   - This applies to ALL @radix-ui packages - they should use @/components/ui/* wrappers
+
+2. **Module Not Found for other packages** (recharts, date-fns, etc.):
+   - Add the package to the "dependencies" array in your response
+   - AND update the file to use the correct import
+
+3. **Export Error ("is not exported from")**:
+   - Fix the import statement (check named vs default export)
+   - Check the @/components/ui/* component exports
+
+4. **Code Error (TypeError, ReferenceError, etc.)**:
+   - Target the specific file mentioned in the error
+   - Fix the bug in the code
+
+5. **Build/Compilation Error**:
+   - Fix syntax errors or type errors in the relevant file
+
+IMPORTANT: Always include the file that needs fixing in your plan. For import errors, update the import statements to use the correct paths.
+`;
+
+    default:
+      return '';
+  }
+}
+
+/**
+ * Build the user message for the planning agent
+ */
+export function buildPlanningUserMessage(
+  userPrompt: string,
+  existingFiles: Array<{ path: string; size: number }>,
+  dataSources: Array<{ name: string; type: string }>,
+  endpointAnalysis: EndpointAnalysisResult | null,
+  intentType: 'create' | 'update' | 'fix' | 'clarify'
+): string {
+  return `## User Request
+"${userPrompt}"
+
+## Existing Files
+${existingFiles.length > 0 
+  ? existingFiles.map(f => `- ${f.path} (${f.size} chars)`).join('\n')
+  : 'No existing files - new project'
+}
+
+## Available Data Sources
+${dataSources.map(ds => `- ${ds.name} (${ds.type})`).join('\n') || 'None'}
+
+${endpointAnalysis ? `
+## Identified Endpoints
+${endpointAnalysis.endpoints.map(ep => `- ${ep.method} ${ep.path}: ${ep.reason}`).join('\n')}
+` : ''}
+
+Create a plan for ${intentType === 'create' ? 'building' : intentType === 'update' ? 'updating' : 'fixing'} the code.`;
+}
+
