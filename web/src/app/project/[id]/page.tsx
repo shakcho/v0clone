@@ -13,7 +13,6 @@ import {
   SheetTrigger,
 } from '@/components/ui/sheet';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { AddDataSourceDialog } from '@/components/data-sources/add-data-source-dialog';
 import { DataSourceList } from '@/components/data-sources/data-source-list';
 import { ChatInterface } from '@/components/chat/chat-interface';
 import { CodePanel } from '@/components/preview/code-panel';
@@ -28,6 +27,7 @@ import {
   type Project,
 } from '@/lib/api';
 import { useStore, apiMessageToStore, type PreviewError, type ChatMessage } from '@/lib/store';
+import { formatErrorForDisplay, stripAnsiCodes, cleanMessageContent } from '@/lib/utils';
 import { toast } from 'sonner';
 import { 
   Database, 
@@ -71,9 +71,9 @@ export default function ProjectPage() {
     addGeneration,
     currentGeneration,
     setCurrentGeneration,
-    addChatMessage,
-    updateChatMessage,
-    setChatMessages,
+    addChatMessage: addChatMessageToStore,
+    updateChatMessage: updateChatMessageInStore,
+    setChatMessages: setChatMessagesInStore,
     setIsGenerating,
     setGenerationProgress,
     addGeneratedFile,
@@ -83,6 +83,20 @@ export default function ProjectPage() {
     resetProjectState,
     setSuggestedInput,
   } = useStore();
+  
+  // Bind projectId to chat message functions
+  const setChatMessages = useCallback(
+    (messages: ChatMessage[]) => setChatMessagesInStore(projectId, messages),
+    [setChatMessagesInStore, projectId]
+  );
+  const addChatMessage = useCallback(
+    (message: ChatMessage) => addChatMessageToStore(projectId, message),
+    [addChatMessageToStore, projectId]
+  );
+  const updateChatMessage = useCallback(
+    (id: string, updates: Partial<ChatMessage>) => updateChatMessageInStore(projectId, id, updates),
+    [updateChatMessageInStore, projectId]
+  );
 
   const loadProject = useCallback(async () => {
     try {
@@ -152,7 +166,13 @@ export default function ProjectPage() {
         status: m.status,
       })));
       if (messages.length > 0) {
-        const storeMessages = messages.map(apiMessageToStore);
+        // Convert to store format and clean up any raw error messages
+        const storeMessages = messages.map(m => {
+          const storeMsg = apiMessageToStore(m);
+          // Clean up error messages for user-friendly display
+          storeMsg.content = cleanMessageContent(storeMsg.content);
+          return storeMsg;
+        });
         console.log('[ProjectPage] Setting chat messages in store');
         setChatMessages(storeMessages);
       } else {
@@ -164,37 +184,44 @@ export default function ProjectPage() {
   }, [projectId, setChatMessages]);
 
   // Build fix prompt from error - used by both handlers
+  // Returns a user-friendly prompt for display, with full context for LLM
   const buildFixPrompt = useCallback((error: PreviewError): string => {
-    // Build a comprehensive fix prompt with all error context for the AI agent
-    let fixPrompt = `Fix this error: ${error.message}`;
+    // Get clean, user-friendly error summary
+    const errorInfo = formatErrorForDisplay(error.message);
+    // Clean the raw error message of ANSI codes for LLM context
+    const cleanRawError = stripAnsiCodes(error.message);
     
-    // Add file and line info
-    if (error.file) {
-      fixPrompt += `\n\nFile: ${error.file}`;
-      if (error.line) {
-        fixPrompt += `:${error.line}`;
-      }
+    // Start with a clean, readable prompt
+    let fixPrompt = `Fix this error: **${errorInfo.title}**\n\n${errorInfo.summary}`;
+    
+    // Add file and line info (prefer extracted or fallback to error object)
+    const file = errorInfo.file || error.file;
+    const line = errorInfo.line || error.line;
+    if (file) {
+      fixPrompt += `\n\nFile: \`${file}${line ? `:${line}` : ''}\``;
+    }
+    
+    // Only add full error details if:
+    // 1. The error is fixable (not a network error)
+    // 2. The raw error has significantly more info than the summary (>100 chars longer)
+    const hasUsefulDetails = errorInfo.isFixable && 
+      cleanRawError.length > (errorInfo.summary.length + 100);
+    
+    if (hasUsefulDetails) {
+      // Add the full error message in a collapsed section for LLM context
+      fixPrompt += `\n\n<details>\n<summary>Full error details</summary>\n\n\`\`\`\n${cleanRawError}\n\`\`\`\n</details>`;
     }
     
     // Add component stack if available (shows which component caused the error)
     if (error.componentStack) {
-      fixPrompt += `\n\nComponent Stack:\n${error.componentStack}`;
+      const cleanStack = stripAnsiCodes(error.componentStack);
+      fixPrompt += `\n\nComponent Stack:\n\`\`\`\n${cleanStack}\n\`\`\``;
     }
     
     // Add additional details/context if available
     if (error.details) {
-      fixPrompt += `\n\nAdditional Context: ${error.details}`;
+      fixPrompt += `\n\nAdditional Context: ${stripAnsiCodes(error.details)}`;
     }
-    
-    // Add stack trace if available (but keep it brief)
-    if (error.stack) {
-      // Limit stack trace to first few lines for context
-      const stackLines = error.stack.split('\n').slice(0, 5).join('\n');
-      fixPrompt += `\n\nStack trace:\n${stackLines}`;
-    }
-    
-    // Add error type for additional context
-    fixPrompt += `\n\nError Type: ${error.type}`;
     
     return fixPrompt;
   }, []);
@@ -422,24 +449,28 @@ export default function ProjectPage() {
                       <Database className="h-4 w-4" />
                     </Button>
                   </SheetTrigger>
-                  <SheetContent side="left" className="w-[400px]">
-                    <SheetHeader>
-                      <SheetTitle className="flex items-center justify-between">
-                        Data Sources
-                        <AddDataSourceDialog projectId={projectId} />
-                      </SheetTitle>
-                    </SheetHeader>
-                    <div className="text-xs text-muted-foreground mt-2 mb-4">
-                      Select data sources to use in this project. Click the checkbox to add/remove.
+                  <SheetContent side="left" className="w-[500px] max-w-[500px] p-0 flex flex-col overflow-hidden">
+                    {/* Header */}
+                    <div className="px-5 py-4 border-b bg-muted/30 shrink-0">
+                      <SheetHeader className="space-y-1">
+                        <SheetTitle className="text-lg">Data Sources</SheetTitle>
+                        <p className="text-sm text-muted-foreground font-normal">
+                          Select the data sources to use in your project
+                        </p>
+                      </SheetHeader>
                     </div>
-                    <ScrollArea className="h-[calc(100vh-10rem)]">
-                      <DataSourceList 
-                        dataSources={dataSources} 
-                        selectedIds={selectedDataSourceIds}
-                        onSelectionChange={handleDataSourceSelectionChange}
-                        selectionMode={true}
-                      />
-                    </ScrollArea>
+                    
+                    {/* Content */}
+                    <div className="flex-1 overflow-y-auto overflow-x-hidden">
+                      <div className="p-4">
+                        <DataSourceList 
+                          dataSources={dataSources} 
+                          selectedIds={selectedDataSourceIds}
+                          onSelectionChange={handleDataSourceSelectionChange}
+                          selectionMode={true}
+                        />
+                      </div>
+                    </div>
                   </SheetContent>
                 </Sheet>
 

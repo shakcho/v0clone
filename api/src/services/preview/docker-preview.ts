@@ -8,6 +8,17 @@ import { createServer } from 'node:net';
 import { existsSync } from 'node:fs';
 import type { GeneratedCode } from '../../types';
 import { supabase } from '../../db/client';
+import { previewLogger, createPreviewLogger, type Logger } from '../../lib/logger';
+
+// Base preview logger (for system-level logs)
+const log = previewLogger.child({ scope: 'preview-system' });
+
+/**
+ * Get a logger for a specific generation
+ */
+function getLog(generationId: string): Logger {
+  return createPreviewLogger(generationId);
+}
 
 const execAsync = promisify(exec);
 
@@ -73,7 +84,7 @@ let cleanupInterval: NodeJS.Timeout | null = null;
  * Initialize the preview system - recovers existing sessions and cleans up truly orphaned resources
  */
 export async function initializePreviewSystem(): Promise<void> {
-  console.log(`[Preview] Initializing preview system for node: ${NODE_ID}`);
+  log.info({ nodeId: NODE_ID }, 'Initializing preview system');
   
   // First, sync used ports and recover active sessions from database
   await recoverActiveSessions();
@@ -87,7 +98,7 @@ export async function initializePreviewSystem(): Promise<void> {
   // Start the cleanup interval
   startCleanupInterval();
   
-  console.log(`[Preview] Preview system initialized for node: ${NODE_ID}`);
+  log.info({ nodeId: NODE_ID }, 'Preview system initialized');
 }
 
 /**
@@ -103,12 +114,12 @@ async function recoverActiveSessions(): Promise<void> {
       .in('status', ['starting', 'running']);
     
     if (error) {
-      console.error('[Preview] Failed to recover sessions:', error);
+      log.error({ err: error }, 'Failed to recover sessions');
       return;
     }
     
     if (!data || (data as unknown[]).length === 0) {
-      console.log('[Preview] No sessions to recover');
+      log.debug('No sessions to recover');
       return;
     }
     
@@ -124,15 +135,16 @@ async function recoverActiveSessions(): Promise<void> {
       last_accessed_at: string;
     }>;
     
-    console.log(`[Preview] Found ${sessions.length} sessions to recover`);
+    log.info({ count: sessions.length }, 'Found sessions to recover');
     
     for (const row of sessions) {
+      const sessionLog = getLog(row.generation_id);
       // Check if the process is still running
       const isRunning = row.pid ? isProcessRunning(row.pid) : false;
       
       if (isRunning) {
         // Process is still running - recover it
-        console.log(`[Preview] Recovering active session ${row.generation_id.slice(0, 8)} on port ${row.port}`);
+        sessionLog.info({ port: row.port }, 'Recovering active session');
         
         // Add to local sessions cache (without process reference - we can't recover that)
         localSessions.set(row.generation_id, {
@@ -151,7 +163,7 @@ async function recoverActiveSessions(): Promise<void> {
         usedPorts.add(row.port);
       } else {
         // Process is dead - mark session as stopped
-        console.log(`[Preview] Session ${row.generation_id.slice(0, 8)} process ${row.pid} is dead, marking as stopped`);
+        sessionLog.warn({ pid: row.pid }, 'Session process is dead, marking as stopped');
         
         await supabase
           .from('preview_sessions')
@@ -163,9 +175,9 @@ async function recoverActiveSessions(): Promise<void> {
       }
     }
     
-    console.log(`[Preview] Recovered ${localSessions.size} active sessions`);
+    log.info({ recovered: localSessions.size }, 'Recovered active sessions');
   } catch (e) {
-    console.error('[Preview] Error recovering sessions:', e);
+    log.error({ err: e }, 'Error recovering sessions');
   }
 }
 
@@ -193,7 +205,7 @@ async function cleanupDeadSessions(): Promise<void> {
       .in('status', ['starting', 'running']);
     
     if (error) {
-      console.error('[Preview] Failed to query sessions:', error);
+      log.error({ err: error }, 'Failed to query sessions');
       return;
     }
     
@@ -219,7 +231,8 @@ async function cleanupDeadSessions(): Promise<void> {
       
       // Check if process is running
       if (!row.pid || !isProcessRunning(row.pid)) {
-        console.log(`[Preview] Cleaning dead session ${row.generation_id.slice(0, 8)} (process ${row.pid} not running)`);
+        const sessionLog = getLog(row.generation_id);
+        sessionLog.info({ pid: row.pid }, 'Cleaning dead session - process not running');
         
         // Mark as stopped in database
         await supabase
@@ -237,10 +250,10 @@ async function cleanupDeadSessions(): Promise<void> {
     }
     
     if (cleanedCount > 0) {
-      console.log(`[Preview] Cleaned up ${cleanedCount} dead sessions`);
+      log.info({ count: cleanedCount }, 'Cleaned up dead sessions');
     }
   } catch (e) {
-    console.error('[Preview] Error cleaning dead sessions:', e);
+    log.error({ err: e }, 'Error cleaning dead sessions');
   }
 }
 
@@ -264,7 +277,7 @@ async function cleanupOrphanedDirectories(): Promise<void> {
       .in('status', ['starting', 'running']);
     
     if (error) {
-      console.error('[Preview] Failed to query active sessions for directory cleanup:', error);
+      log.error({ err: error }, 'Failed to query active sessions for directory cleanup');
       return;
     }
     
@@ -288,19 +301,19 @@ async function cleanupOrphanedDirectories(): Promise<void> {
       if (!activeDirs.has(dir) && !activeDirs.has(fullPath)) {
         try {
           await rm(fullPath, { recursive: true, force: true });
-          console.log(`[Preview] Cleaned up orphaned directory: ${dir}`);
+          log.debug({ dir }, 'Cleaned up orphaned directory');
           cleanedCount++;
         } catch (e) {
-          console.error(`[Preview] Failed to clean up ${dir}:`, e);
+          log.error({ dir, err: e }, 'Failed to clean up directory');
         }
       }
     }
     
     if (cleanedCount > 0) {
-      console.log(`[Preview] Cleaned up ${cleanedCount} orphaned directories (kept ${dirs.length - cleanedCount} active)`);
+      log.info({ cleaned: cleanedCount, kept: dirs.length - cleanedCount }, 'Cleaned up orphaned directories');
     }
   } catch (e) {
-    console.error('[Preview] Failed to cleanup orphaned directories:', e);
+    log.error({ err: e }, 'Failed to cleanup orphaned directories');
   }
 }
 
@@ -336,14 +349,14 @@ async function cleanupStaleSessions(): Promise<void> {
       .lt('last_accessed_at', staleThreshold);
     
     if (error) {
-      console.error('[Preview] Failed to query stale sessions:', error);
+      log.error({ err: error }, 'Failed to query stale sessions');
       return;
     }
     
     if (!data || (data as unknown[]).length === 0) return;
     
     const staleData = data as Array<{ id: string; generation_id: string; node_id: string; port: number; pid: number }>;
-    console.log(`[Preview] Found ${staleData.length} stale sessions to clean up`);
+    log.info({ count: staleData.length }, 'Found stale sessions to clean up');
     
     for (const row of staleData) {
       // Only kill processes from THIS node
@@ -360,7 +373,7 @@ async function cleanupStaleSessions(): Promise<void> {
       }
     }
   } catch (e) {
-    console.error('[Preview] Error cleaning stale sessions:', e);
+    log.error({ err: e }, 'Error cleaning stale sessions');
   }
 }
 
@@ -382,7 +395,7 @@ async function enforceSessionLimit(): Promise<void> {
     }
     
     if (oldestId) {
-      console.log(`[Preview] Max local sessions reached (${CONFIG.MAX_CONCURRENT_SESSIONS_PER_NODE}), stopping oldest: ${oldestId.slice(0, 8)}`);
+      log.info({ maxSessions: CONFIG.MAX_CONCURRENT_SESSIONS_PER_NODE, stoppingId: oldestId.slice(0, 8) }, 'Max local sessions reached, stopping oldest');
       await stopPreview(oldestId);
     }
   }
@@ -405,12 +418,12 @@ async function enforceSessionLimit(): Promise<void> {
       const toStop = ourOldest || activeData[0];
       
       if (toStop && toStop.node_id === NODE_ID) {
-        console.log(`[Preview] Max total sessions reached (${CONFIG.MAX_TOTAL_SESSIONS}), stopping: ${toStop.generation_id.slice(0, 8)}`);
+        log.info({ maxSessions: CONFIG.MAX_TOTAL_SESSIONS, stoppingId: toStop.generation_id.slice(0, 8) }, 'Max total sessions reached, stopping oldest');
         await stopPreview(toStop.generation_id);
       }
     }
   } catch (e) {
-    console.error('[Preview] Error enforcing global session limit:', e);
+    log.error({ err: e }, 'Error enforcing global session limit');
   }
 }
 
@@ -482,6 +495,8 @@ function releasePort(port: number): void {
  * Start a preview server for a generation
  */
 export async function startPreview(generationId: string, generatedCode: GeneratedCode): Promise<PreviewSession> {
+  const sessionLog = getLog(generationId);
+  
   // Check if already running on THIS node
   const existingLocal = localSessions.get(generationId);
   if (existingLocal && existingLocal.status === 'running') {
@@ -566,7 +581,7 @@ export async function startPreview(generationId: string, generatedCode: Generate
 
   try {
     // Setup project from template + generated files
-    await setupProject(previewDir, generatedCode);
+    await setupProject(previewDir, generatedCode, sessionLog);
 
     // Start Next.js dev server
     const proc = spawn('npm', ['run', 'dev', '--', '-p', port.toString()], {
@@ -595,7 +610,7 @@ export async function startPreview(generationId: string, generatedCode: Generate
     // Log output
     proc.stdout?.on('data', (data) => {
       const output = data.toString();
-      console.log(`[Preview ${generationId.slice(0, 8)}] ${output}`);
+      sessionLog.debug({ output: output.trim() }, 'stdout');
       
       // Store build output (last 50 lines)
       session.buildOutput.push(output);
@@ -607,7 +622,7 @@ export async function startPreview(generationId: string, generatedCode: Generate
       const error = parseBuildError(output);
       if (error) {
         session.buildError = error;
-        console.log(`[Preview ${generationId.slice(0, 8)}] Error detected:`, error.message);
+        sessionLog.warn({ error: error.message }, 'Error detected');
       }
       
       // Detect when server is ready
@@ -627,7 +642,7 @@ export async function startPreview(generationId: string, generatedCode: Generate
 
     proc.stderr?.on('data', (data) => {
       const output = data.toString();
-      console.error(`[Preview ${generationId.slice(0, 8)} ERR] ${output}`);
+      sessionLog.error({ output: output.trim() }, 'stderr');
       
       // Store error output
       session.buildOutput.push(output);
@@ -639,12 +654,12 @@ export async function startPreview(generationId: string, generatedCode: Generate
       const error = parseBuildError(output);
       if (error) {
         session.buildError = error;
-        console.log(`[Preview ${generationId.slice(0, 8)}] Error detected:`, error.message);
+        sessionLog.warn({ error: error.message }, 'Error detected');
       }
     });
 
     proc.on('close', (code) => {
-      console.log(`[Preview ${generationId.slice(0, 8)}] Process exited with code ${code}`);
+      sessionLog.info({ exitCode: code }, 'Process exited');
       session.status = 'stopped';
       releasePort(port);
       
@@ -658,7 +673,7 @@ export async function startPreview(generationId: string, generatedCode: Generate
     });
 
     proc.on('error', (err) => {
-      console.error(`[Preview ${generationId.slice(0, 8)}] Process error:`, err);
+      sessionLog.error({ err }, 'Process error');
       session.status = 'error';
       releasePort(port);
       
@@ -690,6 +705,7 @@ export async function startPreview(generationId: string, generatedCode: Generate
  */
 export async function stopPreview(generationId: string): Promise<void> {
   const session = localSessions.get(generationId);
+  const sessionLog = getLog(generationId);
   
   if (session) {
     // Kill the process
@@ -708,7 +724,7 @@ export async function stopPreview(generationId: string): Promise<void> {
     try {
       await rm(session.dir, { recursive: true, force: true });
     } catch (e) {
-      console.error(`Failed to cleanup preview dir: ${e}`);
+      sessionLog.error({ err: e }, 'Failed to cleanup preview dir');
     }
 
     releasePort(session.port);
@@ -728,12 +744,14 @@ export async function stopPreview(generationId: string): Promise<void> {
  * Returns local session if on this node, or fetches from DB if on another node
  */
 export async function getSession(generationId: string): Promise<PreviewSession | undefined> {
+  const sessionLog = getLog(generationId);
+  
   // Check local first
   const localSession = localSessions.get(generationId);
   if (localSession) {
     // Verify the process is still running (if we have a PID)
     if (localSession.pid && !isProcessRunning(localSession.pid)) {
-      console.log(`[Preview] Session ${generationId.slice(0, 8)} process ${localSession.pid} is dead, marking as stopped`);
+      sessionLog.warn({ pid: localSession.pid }, 'Session process is dead, marking as stopped');
       
       // Process died - update database and remove from local
       await supabase
@@ -772,7 +790,7 @@ export async function getSession(generationId: string): Promise<PreviewSession |
     // If this is our node and we don't have it in memory, the process might be dead
     if (nodeId === NODE_ID) {
       if (pid && !isProcessRunning(pid)) {
-        console.log(`[Preview] DB session ${generationId.slice(0, 8)} process ${pid} is dead, marking as stopped`);
+        sessionLog.warn({ pid }, 'DB session process is dead, marking as stopped');
         
         await supabase
           .from('preview_sessions')
@@ -1036,23 +1054,25 @@ function parseNextJsErrorHtml(html: string): {
  */
 export async function checkRuntimeError(generationId: string): Promise<PreviewError | undefined> {
   const session = localSessions.get(generationId);
+  const sessionLog = getLog(generationId);
+  
   if (!session || !session.url) {
-    console.log(`[Preview ${generationId.slice(0,8)}] No session or URL for runtime check`);
+    sessionLog.debug('No session or URL for runtime check');
     return undefined;
   }
 
   try {
-    console.log(`[Preview ${generationId.slice(0,8)}] Fetching ${session.url} for error check...`);
+    sessionLog.debug({ url: session.url }, 'Fetching for error check');
     
     const res = await fetch(session.url, {
       headers: { 'Accept': 'text/html' },
     });
     
-    console.log(`[Preview ${generationId.slice(0,8)}] Response status: ${res.status}`);
+    sessionLog.debug({ status: res.status }, 'Response received');
     
     // Always read the HTML body - even for 500 errors, as the body contains detailed error info
     const html = await res.text();
-    console.log(`[Preview ${generationId.slice(0,8)}] HTML length: ${html.length} chars`);
+    sessionLog.debug({ htmlLength: html.length }, 'HTML received');
     
     // Debug: Log first part of HTML and search for error indicators
     const errorIndicators = [
@@ -1067,9 +1087,8 @@ export async function checkRuntimeError(generationId: string): Promise<PreviewEr
     
     const foundIndicators = errorIndicators.filter(ind => html.includes(ind));
     if (foundIndicators.length > 0) {
-      console.log(`[Preview ${generationId.slice(0,8)}] Found error indicators:`, foundIndicators);
-      // Log a larger sample for debugging
-      console.log(`[Preview ${generationId.slice(0,8)}] HTML sample:`, html.substring(0, 3000));
+      sessionLog.debug({ indicators: foundIndicators }, 'Found error indicators');
+      sessionLog.trace({ htmlSample: html.substring(0, 3000) }, 'HTML sample');
     }
 
     // Check for Next.js error overlay (various patterns)
@@ -1090,7 +1109,7 @@ export async function checkRuntimeError(generationId: string): Promise<PreviewEr
       res.status >= 500; // 500 errors usually have error details in the body
 
     if (hasErrorOverlay || res.status >= 500) {
-      console.log(`[Preview ${generationId.slice(0,8)}] Error detected (status: ${res.status}, hasOverlay: ${hasErrorOverlay})`);
+      sessionLog.info({ status: res.status, hasOverlay: hasErrorOverlay }, 'Error detected');
       
       // Use the comprehensive parser to extract error details
       const parsed = parseNextJsErrorHtml(html);
@@ -1125,14 +1144,14 @@ export async function checkRuntimeError(generationId: string): Promise<PreviewEr
         timestamp: new Date(),
       };
       
-      console.log(`[Preview ${generationId.slice(0,8)}] Detected error:`, {
+      sessionLog.info({ 
         type: error.type,
         message: error.message.substring(0, 200),
         file: error.file,
         line: error.line,
         hasStack: !!error.stack,
         hasComponentStack: !!error.componentStack,
-      });
+      }, 'Detected error');
       session.buildError = error;
       return error;
     }
@@ -1159,7 +1178,7 @@ export async function checkRuntimeError(generationId: string): Promise<PreviewEr
         details,
         timestamp: new Date(),
       };
-      console.log(`[Preview ${generationId.slice(0,8)}] Module error:`, error);
+      sessionLog.info({ error }, 'Module error');
       session.buildError = error;
       return error;
     }
@@ -1176,17 +1195,17 @@ export async function checkRuntimeError(generationId: string): Promise<PreviewEr
         details: parsed.details,
         timestamp: new Date(),
       };
-      console.log(`[Preview ${generationId.slice(0,8)}] Build error:`, error);
+      sessionLog.info({ error }, 'Build error');
       session.buildError = error;
       return error;
     }
 
     // No error found
-    console.log(`[Preview ${generationId.slice(0,8)}] No error detected in HTML`);
+    sessionLog.debug('No error detected in HTML');
     return undefined;
   } catch (e) {
     // If we can't fetch the page, return undefined (don't set error)
-    console.error(`[Preview ${generationId.slice(0,8)}] Failed to check runtime error:`, e);
+    sessionLog.error({ err: e }, 'Failed to check runtime error');
     return undefined;
   }
 }
@@ -1257,7 +1276,7 @@ function parseBuildError(output: string): PreviewError | undefined {
 /**
  * Setup the preview project by copying template and adding generated files
  */
-async function setupProject(dir: string, generatedCode: GeneratedCode): Promise<void> {
+async function setupProject(dir: string, generatedCode: GeneratedCode, sessionLog: Logger): Promise<void> {
   // Ensure base directory exists
   await mkdir(PREVIEW_BASE_DIR, { recursive: true });
 
@@ -1267,13 +1286,13 @@ async function setupProject(dir: string, generatedCode: GeneratedCode): Promise<
   }
 
   // Copy the entire template directory
-  console.log(`[Preview] Copying template from ${TEMPLATE_DIR} to ${dir}`);
+  sessionLog.info({ from: TEMPLATE_DIR, to: dir }, 'Copying template');
   await cp(TEMPLATE_DIR, dir, { recursive: true });
 
   // Read the template's package.json BEFORE writing any generated files
   const packageJsonPath = join(dir, 'package.json');
   const templatePackageJson = JSON.parse(await readFileAsString(packageJsonPath));
-  console.log(`[Preview] Template package.json has ${Object.keys(templatePackageJson.dependencies || {}).length} dependencies`);
+  sessionLog.debug({ depCount: Object.keys(templatePackageJson.dependencies || {}).length }, 'Template package.json loaded');
 
   // Write generated files, but handle package.json specially
   let generatedPackageJson: Record<string, unknown> | null = null;
@@ -1283,9 +1302,9 @@ async function setupProject(dir: string, generatedCode: GeneratedCode): Promise<
     if (file.path === 'package.json' || file.path === './package.json') {
       try {
         generatedPackageJson = JSON.parse(file.content);
-        console.log(`[Preview] Found generated package.json - will MERGE instead of overwrite`);
+        sessionLog.debug('Found generated package.json - will MERGE instead of overwrite');
       } catch (e) {
-        console.error(`[Preview] Failed to parse generated package.json:`, e);
+        sessionLog.error({ err: e }, 'Failed to parse generated package.json');
       }
       continue; // Skip writing this file directly
     }
@@ -1294,7 +1313,7 @@ async function setupProject(dir: string, generatedCode: GeneratedCode): Promise<
     const fileDir = dirname(filePath);
     await mkdir(fileDir, { recursive: true });
     await writeFile(filePath, file.content);
-    console.log(`[Preview] Wrote generated file: ${file.path}`);
+    sessionLog.debug({ path: file.path }, 'Wrote generated file');
   }
 
   // Merge package.json: template is the base, then merge generated, then merge explicit dependencies
@@ -1310,10 +1329,10 @@ async function setupProject(dir: string, generatedCode: GeneratedCode): Promise<
       // This prevents downgrading versions or losing pre-installed packages
       for (const [pkg, version] of Object.entries(genDeps)) {
         if (!finalPackageJson.dependencies[pkg]) {
-          console.log(`[Preview] Adding generated dependency: ${pkg}@${version}`);
+          sessionLog.debug({ pkg, version }, 'Adding generated dependency');
           finalPackageJson.dependencies[pkg] = version;
         } else {
-          console.log(`[Preview] Keeping template dependency: ${pkg}@${finalPackageJson.dependencies[pkg]} (generated wanted: ${version})`);
+          sessionLog.trace({ pkg, templateVersion: finalPackageJson.dependencies[pkg], generatedVersion: version }, 'Keeping template dependency');
         }
       }
     }
@@ -1328,14 +1347,14 @@ async function setupProject(dir: string, generatedCode: GeneratedCode): Promise<
     }
     
     // Keep template's scripts, name, and other metadata
-    console.log(`[Preview] Merged generated package.json - kept ${Object.keys(finalPackageJson.dependencies).length} dependencies`);
+    sessionLog.debug({ depCount: Object.keys(finalPackageJson.dependencies).length }, 'Merged generated package.json');
   }
 
   // Merge any additional dependencies from generatedCode.dependencies (explicit API)
   if (generatedCode.dependencies && Object.keys(generatedCode.dependencies).length > 0) {
     for (const [pkg, version] of Object.entries(generatedCode.dependencies)) {
       if (!finalPackageJson.dependencies[pkg]) {
-        console.log(`[Preview] Adding explicit dependency: ${pkg}@${version}`);
+        sessionLog.debug({ pkg, version }, 'Adding explicit dependency');
         finalPackageJson.dependencies[pkg] = version;
       }
     }
@@ -1352,10 +1371,10 @@ async function setupProject(dir: string, generatedCode: GeneratedCode): Promise<
   
   // Write the merged package.json
   await writeFile(packageJsonPath, JSON.stringify(finalPackageJson, null, 2));
-  console.log(`[Preview] Final package.json has ${Object.keys(finalPackageJson.dependencies).length} dependencies`);
+  sessionLog.info({ depCount: Object.keys(finalPackageJson.dependencies).length }, 'Final package.json written');
 
   // Install dependencies
-  console.log(`[Preview] Installing dependencies in ${dir}...`);
+  sessionLog.info({ dir }, 'Installing dependencies');
   await new Promise<void>((resolve, reject) => {
     const install = spawn('npm', ['install', '--prefer-offline', '--no-audit', '--progress=false'], {
       cwd: dir,
@@ -1369,7 +1388,7 @@ async function setupProject(dir: string, generatedCode: GeneratedCode): Promise<
 
     install.on('error', reject);
   });
-  console.log(`[Preview] Dependencies installed`);
+  sessionLog.info('Dependencies installed');
 }
 
 /**
@@ -1408,7 +1427,7 @@ async function waitForServer(port: number, timeout: number): Promise<void> {
  * Stop all active preview sessions on THIS node
  */
 export async function stopAllPreviews(): Promise<void> {
-  console.log(`[Preview] Stopping all ${localSessions.size} local preview sessions...`);
+  log.info({ count: localSessions.size }, 'Stopping all local preview sessions');
   
   // Stop cleanup interval
   if (cleanupInterval) {
@@ -1427,7 +1446,7 @@ export async function stopAllPreviews(): Promise<void> {
     .eq('node_id', NODE_ID)
     .in('status', ['starting', 'running']);
   
-  console.log('[Preview] All local preview sessions stopped');
+  log.info('All local preview sessions stopped');
 }
 
 /**
@@ -1484,12 +1503,12 @@ async function gracefulShutdown(signal: string): Promise<void> {
   if (isShuttingDown) return;
   isShuttingDown = true;
   
-  console.log(`[Preview] Received ${signal}, cleaning up all preview sessions...`);
+  log.info({ signal }, 'Received shutdown signal, cleaning up all preview sessions');
   await stopAllPreviews();
   
   // Force exit after 10 seconds if cleanup takes too long
   setTimeout(() => {
-    console.log('[Preview] Force exiting...');
+    log.warn('Force exiting');
     process.exit(0);
   }, 10000).unref();
 }

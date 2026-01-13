@@ -2,9 +2,11 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { zValidator } from '@hono/zod-validator';
 import { supabase } from '../db/client';
+import { logger } from '../lib/logger';
 import type { ChatMessage, ChatMessageRole, ChatMessageStatus } from '../types';
 
 const chat = new Hono();
+const log = logger.child({ scope: 'chat-route' });
 
 // Validation schemas
 const createMessageSchema = z.object({
@@ -44,7 +46,7 @@ chat.get('/', async (c) => {
   const limit = parseInt(c.req.query('limit') || '100');
   const offset = parseInt(c.req.query('offset') || '0');
 
-  console.log('[Chat API] Listing messages for project:', projectId, 'limit:', limit, 'offset:', offset);
+  log.debug({ projectId, limit, offset }, 'Listing messages');
 
   if (!projectId) {
     return c.json({ error: 'projectId is required' }, 400);
@@ -58,14 +60,14 @@ chat.get('/', async (c) => {
     .range(offset, offset + limit - 1);
 
   if (result.error) {
-    console.error('[Chat API] Database error:', result.error);
+    log.error({ err: result.error, projectId }, 'Database error');
     return c.json({ error: result.error.message || 'Database error' }, 500);
   }
 
   const data = result.data as Record<string, unknown>[] | null;
   const messages = data ? data.map(formatChatMessage) : [];
   
-  console.log('[Chat API] Found', messages.length, 'messages for project', projectId);
+  log.debug({ projectId, count: messages.length }, 'Messages retrieved');
 
   return c.json({ messages }, 200);
 });
@@ -94,12 +96,12 @@ chat.get('/:id', async (c) => {
 chat.post('/', zValidator('json', createMessageSchema), async (c) => {
   const body = c.req.valid('json');
   
-  console.log('[Chat API] Creating message:', { 
+  log.debug({ 
     projectId: body.projectId, 
     role: body.role, 
-    content: body.content?.slice(0, 50) || '(empty)',
+    contentPreview: body.content?.slice(0, 50) || '(empty)',
     status: body.status 
-  });
+  }, 'Creating message');
 
   const result = await supabase
     .from('chat_messages')
@@ -115,12 +117,12 @@ chat.post('/', zValidator('json', createMessageSchema), async (c) => {
     .single();
 
   if (result.error) {
-    console.error('[Chat API] Database error:', result.error);
+    log.error({ err: result.error }, 'Database error');
     return c.json({ error: result.error.message || 'Failed to create message' }, 500);
   }
 
   const message = formatChatMessage(result.data as Record<string, unknown>);
-  console.log('[Chat API] Message created:', { id: message.id, role: message.role, content: message.content?.slice(0, 50) });
+  log.debug({ id: message.id, role: message.role }, 'Message created');
   return c.json({ message }, 201);
 });
 
@@ -147,7 +149,7 @@ chat.post('/batch', async (c) => {
     .select();
 
   if (result.error) {
-    console.error('Database error:', result.error);
+    log.error({ err: result.error }, 'Database error');
     return c.json({ error: result.error.message || 'Failed to create messages' }, 500);
   }
 
@@ -197,7 +199,7 @@ chat.delete('/:id', async (c) => {
     .eq('id', id);
 
   if (result.error) {
-    console.error('Database error:', result.error);
+    log.error({ err: result.error }, 'Database error');
     return c.json({ error: result.error.message || 'Failed to delete message' }, 500);
   }
 
@@ -214,7 +216,7 @@ chat.delete('/project/:projectId', async (c) => {
     .eq('project_id', projectId);
 
   if (result.error) {
-    console.error('Database error:', result.error);
+    log.error({ err: result.error }, 'Database error');
     return c.json({ error: result.error.message || 'Failed to clear messages' }, 500);
   }
 
@@ -222,4 +224,3 @@ chat.delete('/project/:projectId', async (c) => {
 });
 
 export default chat;
-

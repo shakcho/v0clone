@@ -1,5 +1,8 @@
 import { Client } from 'pg';
 import type { PostgreSQLConfig, DataSourceSchema, ParsedSchema, TableSchema, ColumnSchema, ForeignKeySchema } from '../../types';
+import { logger } from '../../lib/logger';
+
+const log = logger.child({ scope: 'postgresql-connector' });
 
 export async function introspectPostgreSQL(config: PostgreSQLConfig): Promise<DataSourceSchema> {
   const client = new Client({
@@ -233,16 +236,24 @@ export function generatePostgreSQLSchemaDescription(schema: DataSourceSchema): s
 
 // Validate connection without full introspection
 export async function validatePostgreSQLConnection(connectionString: string): Promise<{ valid: boolean; error?: string }> {
+  // Log sanitized connection string (hide password)
+  const sanitizedUrl = connectionString.replace(/\/\/([^:]+):([^@]+)@/, '//$1:****@');
+  log.info({ url: sanitizedUrl }, 'Attempting connection');
+  
   const client = new Client({ connectionString });
 
   try {
     await client.connect();
     await client.query('SELECT 1');
+    log.info('Connection successful');
     return { valid: true };
   } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : 'Unknown connection error';
+    const errorCode = (error as { code?: string })?.code;
+    log.error({ message: errorMessage, code: errorCode }, 'Connection failed');
     return { 
       valid: false, 
-      error: error instanceof Error ? error.message : 'Unknown connection error' 
+      error: errorMessage
     };
   } finally {
     await client.end().catch(() => {});

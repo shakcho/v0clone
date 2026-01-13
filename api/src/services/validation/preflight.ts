@@ -15,8 +15,10 @@ import { anthropic } from '@ai-sdk/anthropic';
 import { generateText } from 'ai';
 import type { DataSource, RestConfig, EndpointSchema } from '../../types';
 import { detectDynamicParameters, checkApiHealth, analyzeResponseStructure } from './api-validator';
+import { logger } from '../../lib/logger';
 
 const MODEL = 'claude-sonnet-4-5-20250929';
+const log = logger.child({ scope: 'preflight' });
 
 // ============================================================================
 // Types
@@ -216,7 +218,7 @@ export async function analyzeRequiredEndpoints(
   userPrompt: string,
   dataSources: DataSource[]
 ): Promise<EndpointAnalysisResult> {
-  console.log(`[Endpoint Agent] Analyzing which endpoints are needed for: "${userPrompt.slice(0, 100)}..."`);
+  log.info({ promptPreview: userPrompt.slice(0, 100) }, 'Analyzing which endpoints are needed');
   
   const schemaContext = buildSchemaContext(dataSources);
   
@@ -328,14 +330,14 @@ Analyze which endpoints are needed and what parameters are required.`;
     });
     
     const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-    console.log(`[Endpoint Agent] Analysis complete in ${elapsed}s`);
+    log.info({ durationSec: elapsed }, 'Endpoint analysis complete');
     
     // Parse the JSON response
     const text = result.text.trim();
     const jsonMatch = text.match(/\{[\s\S]*\}/);
     
     if (!jsonMatch) {
-      console.error('[Endpoint Agent] Failed to parse JSON from response:', text);
+      log.error({ response: text.slice(0, 500) }, 'Failed to parse JSON from response');
       throw new Error('Failed to parse endpoint analysis response');
     }
     
@@ -378,13 +380,13 @@ Analyze which endpoints are needed and what parameters are required.`;
         
         // Always ignore non-path params like query params
         if (!isPathParam) {
-          console.log(`[Endpoint Agent] Filtered out non-path parameter: ${p.name}`);
+          log.debug({ param: p.name }, 'Filtered out non-path parameter');
           return false;
         }
         
         // Always ignore auth/pagination params even if in path (rare but possible)
         if (alwaysIgnoredParams.has(nameLower) || alwaysIgnoredParams.has(p.name)) {
-          console.log(`[Endpoint Agent] Filtered out ignored parameter: ${p.name}`);
+          log.debug({ param: p.name }, 'Filtered out ignored parameter');
           return false;
         }
         
@@ -395,7 +397,7 @@ Analyze which endpoints are needed and what parameters are required.`;
         
         // Filter out derivable params (like {id}) - these come from list endpoints
         if (derivableParams.has(p.name) || derivableParams.has(nameLower)) {
-          console.log(`[Endpoint Agent] Filtered out derivable parameter: ${p.name} (can be obtained from list endpoint)`);
+          log.debug({ param: p.name }, 'Filtered out derivable parameter');
           return false;
         }
         
@@ -404,7 +406,7 @@ Analyze which endpoints are needed and what parameters are required.`;
       });
       
       if (originalCount !== ep.requiredParameters.length) {
-        console.log(`[Endpoint Agent] Filtered ${originalCount - ep.requiredParameters.length} parameter(s) from ${ep.path}`);
+        log.debug({ filtered: originalCount - ep.requiredParameters.length, path: ep.path }, 'Filtered parameters');
       }
     }
     
@@ -415,20 +417,22 @@ Analyze which endpoints are needed and what parameters are required.`;
     
     if (primaryEndpoint) {
       analysis.primaryEndpointForValidation = primaryEndpoint.path;
-      console.log(`[Endpoint Agent] Primary endpoint for validation: ${primaryEndpoint.method} ${primaryEndpoint.path}`);
+      log.info({ method: primaryEndpoint.method, path: primaryEndpoint.path }, 'Primary endpoint for validation');
     }
     
-    console.log(`[Endpoint Agent] Identified ${analysis.endpoints.length} endpoint(s):`);
-    for (const ep of analysis.endpoints) {
-      console.log(`  - ${ep.method} ${ep.path} (${ep.reason})`);
-      if (ep.requiredParameters.length > 0) {
-        console.log(`    Required params: ${ep.requiredParameters.map(p => p.name).join(', ')}`);
-      }
-    }
+    log.info({
+      count: analysis.endpoints.length,
+      endpoints: analysis.endpoints.map(ep => ({
+        method: ep.method,
+        path: ep.path,
+        reason: ep.reason,
+        requiredParams: ep.requiredParameters.map(p => p.name),
+      })),
+    }, 'Identified endpoints');
     
     return analysis;
   } catch (error) {
-    console.error('[Endpoint Agent] Error during analysis:', error);
+    log.error({ err: error }, 'Error during endpoint analysis');
     throw error;
   }
 }
@@ -445,7 +449,7 @@ export function convertAnalysisToEndpoints(
   for (const ep of analysis.endpoints) {
     const ds = dataSources.find(d => d.id === ep.dataSourceId);
     if (!ds) {
-      console.warn(`[Endpoint Agent] Data source ${ep.dataSourceId} not found`);
+      log.warn({ dataSourceId: ep.dataSourceId }, 'Data source not found');
       continue;
     }
     
@@ -459,7 +463,7 @@ export function convertAnalysisToEndpoints(
     );
     
     if (!schemaEndpoint) {
-      console.warn(`[Endpoint Agent] Endpoint ${ep.method} ${ep.path} not found in schema`);
+      log.warn({ method: ep.method, path: ep.path }, 'Endpoint not found in schema');
       // Create a minimal endpoint schema
       relevantEndpoints.push({
         dataSourceId: ds.id,
@@ -521,7 +525,7 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
   const apiTests: ApiTestResult[] = [];
   const resolvedParameters: Record<string, Record<string, string>> = {};
 
-  console.log(`[Preflight] Starting validation for ${dataSources.length} data source(s)`);
+  log.info({ count: dataSources.length }, 'Starting validation');
 
   for (const ds of dataSources) {
     if (ds.type !== 'rest') continue;
@@ -547,7 +551,7 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
           // Replace in the URL
           baseUrl = replaceParameter(baseUrl, param.name, providedValue);
           resolvedParameters[ds.id][param.name] = providedValue;
-          console.log(`[Preflight] ${ds.name}: Parameter "${param.name}" = "${providedValue}"`);
+          log.debug({ dataSource: ds.name, param: param.name, value: providedValue }, 'Parameter resolved');
         } else {
           // Need to ask user
           questions.push({
@@ -565,7 +569,7 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
             required: true,
           });
           issues.push(`${ds.name}: Missing required parameter "${param.name}"`);
-          console.log(`[Preflight] ${ds.name}: Missing parameter "${param.name}"`);
+          log.debug({ dataSource: ds.name, param: param.name }, 'Missing parameter');
         }
       }
     }
@@ -624,7 +628,7 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
   // ========================================================================
   
   if (questions.length > 0) {
-    console.log(`[Preflight] Returning interrupt with ${questions.length} question(s)`);
+    log.info({ questions: questions.length }, 'Returning interrupt with questions');
     
     return {
       canProceed: false,
@@ -644,7 +648,7 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
   // This is the first "agent" in our multi-agent flow
   // ========================================================================
   
-  console.log('[Preflight] === ENDPOINT ANALYSIS AGENT ===');
+  log.info('=== ENDPOINT ANALYSIS AGENT ===');
   
   let endpointAnalysis: Awaited<ReturnType<typeof analyzeRequiredEndpoints>> | null = null;
   let relevantEndpoints: RelevantEndpoint[] = [];
@@ -656,7 +660,7 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
     
     // If the agent has clarifying questions, we should interrupt
     if (endpointAnalysis.clarifyingQuestions && endpointAnalysis.clarifyingQuestions.length > 0) {
-      console.log('[Preflight] Agent has clarifying questions for the user');
+      log.info('Agent has clarifying questions for the user');
       for (const q of endpointAnalysis.clarifyingQuestions) {
         questions.push({
           id: `clarification:${Date.now()}`,
@@ -706,9 +710,9 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
     }
     
   } catch (error) {
-    console.error('[Preflight] Endpoint analysis agent failed:', error);
+    log.error({ err: error }, 'Endpoint analysis agent failed');
     // Fall back to basic endpoint detection
-    console.log('[Preflight] Falling back to basic endpoint detection');
+    log.info('Falling back to basic endpoint detection');
     
     for (const ds of dataSources) {
       if (ds.type !== 'rest') continue;
@@ -736,14 +740,14 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
   }
   
   if (relevantEndpoints.length === 0) {
-    console.log('[Preflight] Warning: No relevant endpoints identified for the user\'s request');
+    log.warn('No relevant endpoints identified for the user request');
   } else {
-    console.log(`[Preflight] Identified ${relevantEndpoints.length} relevant endpoint(s) for the user's request`);
+    log.info({ count: relevantEndpoints.length }, 'Identified relevant endpoints');
   }
   
   // If the agent identified missing parameters, interrupt now
   if (questions.length > 0) {
-    console.log(`[Preflight] Agent requires ${questions.length} parameter(s) from user before proceeding`);
+    log.info({ questions: questions.length }, 'Agent requires parameters from user');
     return {
       canProceed: false,
       interrupt: {
@@ -796,7 +800,7 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
 
       // CRITICAL: Validate base URL before proceeding
       if (!baseUrl || baseUrl.trim() === '') {
-        console.log(`[Preflight] ${ds.name}: No base URL configured`);
+        log.warn({ dataSource: ds.name }, 'No base URL configured');
         questions.push({
           id: `${ds.id}:base_url_missing`,
           dataSourceId: ds.id,
@@ -814,7 +818,7 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
 
       // Validate URL format
       if (!baseUrl.startsWith('http://') && !baseUrl.startsWith('https://')) {
-        console.log(`[Preflight] ${ds.name}: Invalid base URL format: ${baseUrl}`);
+        log.warn({ dataSource: ds.name, baseUrl }, 'Invalid base URL format');
         questions.push({
           id: `${ds.id}:base_url_invalid`,
           dataSourceId: ds.id,
@@ -835,7 +839,7 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
       const unresolvedParamMatch = baseUrl.match(/\{(\w+)\}|:(\w+)(?=\/|$)/);
       if (unresolvedParamMatch) {
         const paramName = unresolvedParamMatch[1] || unresolvedParamMatch[2];
-        console.log(`[Preflight] ${ds.name}: URL still contains unresolved parameter: ${paramName}`);
+        log.warn({ dataSource: ds.name, param: paramName }, 'URL contains unresolved parameter');
         questions.push({
           id: `${ds.id}:${paramName}`,
           dataSourceId: ds.id,
@@ -858,7 +862,7 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
     // ========================================================================
     
     if (questions.length > 0) {
-      console.log(`[Preflight] URL validation failed - ${questions.length} question(s) to resolve`);
+      log.info({ questions: questions.length }, 'URL validation failed');
       return {
         canProceed: false,
         interrupt: {
@@ -888,7 +892,7 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
     }) || relevantEndpoints[0];
     
     if (!primaryEndpoint) {
-      console.log('[Preflight] No primary endpoint found for validation, skipping API test');
+      log.info('No primary endpoint found for validation, skipping API test');
     } else {
       const re = primaryEndpoint;
       const ds = dataSources.find(d => d.id === re.dataSourceId);
@@ -915,9 +919,9 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
 
         // Skip if URL still has unresolved parameters
         if (testUrl.includes('{') || /:([a-zA-Z]\w*)(?=\/|$)/.test(testUrl)) {
-          console.log(`[Preflight] Cannot test ${testUrl} - still has unresolved parameters`);
+          log.debug({ url: testUrl }, 'Cannot test - still has unresolved parameters');
         } else {
-          console.log(`[Preflight] Testing PRIMARY endpoint: ${re.endpoint.method} ${testUrl}`);
+          log.info({ method: re.endpoint.method, url: testUrl }, 'Testing PRIMARY endpoint');
 
           try {
             // Build headers with resolved auth values
@@ -981,7 +985,7 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
                 issues.push(`${ds.name}: API error - ${healthCheck.errorMessage}`);
               }
             } else {
-              console.log(`[Preflight] ${ds.name}: API test successful (${testResult.itemCount || 0} items)`);
+              log.info({ dataSource: ds.name, itemCount: testResult.itemCount || 0 }, 'API test successful');
             }
           } catch (error) {
             const errorMsg = error instanceof Error ? error.message : 'Unknown error';
@@ -1022,10 +1026,10 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
   // If we can't fetch data, we shouldn't generate code that will fail
   const failedTests = apiTests.filter(t => !t.success);
   if (failedTests.length > 0) {
-    console.log(`[Preflight] API test(s) failed - blocking generation`);
+    log.warn({ failedCount: failedTests.length }, 'API test(s) failed - blocking generation');
     
     for (const test of failedTests) {
-      console.log(`  - ${test.dataSourceName}: ${test.errorMessage}`);
+      log.debug({ dataSource: test.dataSourceName, error: test.errorMessage }, 'Failed test');
       
       // Add appropriate question based on the error
       if (test.requiresAuth) {
@@ -1117,12 +1121,15 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
     };
   }
 
-  console.log(`[Preflight] All checks passed, proceeding with code generation`);
+  log.info('All checks passed, proceeding with code generation');
   if (relevantEndpoints && relevantEndpoints.length > 0) {
-    console.log(`[Preflight] Relevant endpoints for this task:`);
-    for (const re of relevantEndpoints) {
-      console.log(`  - ${re.endpoint.method} ${re.endpoint.path} (${re.reason})`);
-    }
+    log.info({
+      endpoints: relevantEndpoints.map(re => ({
+        method: re.endpoint.method,
+        path: re.endpoint.path,
+        reason: re.reason,
+      })),
+    }, 'Relevant endpoints for this task');
   }
   
   return {

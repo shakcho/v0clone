@@ -6,7 +6,11 @@
  */
 
 import { supabase } from '../../db/client';
+import { logger as pinoLogger } from '../../lib/logger';
 import type { AgentEvent, AgentEventType } from './types';
+
+// Create a child logger for agents
+const log = pinoLogger.child({ scope: 'agent-logger' });
 
 export interface AgentLogEntry {
   id: string;
@@ -41,7 +45,7 @@ export async function logAgentEvent(params: {
     });
   } catch (error) {
     // Don't fail the generation if logging fails
-    console.error('[AgentLogger] Failed to log event:', error);
+    log.error({ err: error }, 'Failed to log event');
   }
 }
 
@@ -56,6 +60,16 @@ export async function logAgentPrompt(params: {
   userPrompt: string;
 }): Promise<void> {
   const { projectId, generationId, agentName, systemPrompt, userPrompt } = params;
+  
+  // Structured logging for prompts
+  log.debug({
+    agent: agentName,
+    type: 'prompt',
+    systemPromptLength: systemPrompt.length,
+    userPromptLength: userPrompt.length,
+    systemPromptPreview: systemPrompt.slice(0, 200),
+    userPromptPreview: userPrompt.slice(0, 200),
+  }, `${agentName} PROMPTS`);
   
   try {
     await supabase.from('agent_logs').insert({
@@ -72,7 +86,7 @@ export async function logAgentPrompt(params: {
       },
     });
   } catch (error) {
-    console.error('[AgentLogger] Failed to log prompt:', error);
+    log.error({ err: error, agent: agentName }, 'Failed to log prompt');
   }
 }
 
@@ -89,6 +103,17 @@ export async function logAgentResponse(params: {
 }): Promise<void> {
   const { projectId, generationId, agentName, response, durationMs, tokenCount } = params;
   
+  // Structured logging for responses
+  log.debug({
+    agent: agentName,
+    type: 'response',
+    durationMs,
+    durationSec: (durationMs / 1000).toFixed(1),
+    responseLength: response.length,
+    tokenCount,
+    responsePreview: response.slice(0, 200),
+  }, `${agentName} RESPONSE`);
+  
   try {
     await supabase.from('agent_logs').insert({
       project_id: projectId,
@@ -104,7 +129,7 @@ export async function logAgentResponse(params: {
       },
     });
   } catch (error) {
-    console.error('[AgentLogger] Failed to log response:', error);
+    log.error({ err: error, agent: agentName }, 'Failed to log response');
   }
 }
 
@@ -119,7 +144,7 @@ export async function getAgentLogs(generationId: string): Promise<AgentLogEntry[
     .order('created_at', { ascending: true });
 
   if (error) {
-    console.error('[AgentLogger] Failed to get logs:', error);
+    log.error({ err: error, generationId }, 'Failed to get logs');
     return [];
   }
 
@@ -151,7 +176,7 @@ export async function getProjectAgentLogs(
     .limit(limit);
 
   if (error) {
-    console.error('[AgentLogger] Failed to get project logs:', error);
+    log.error({ err: error, projectId }, 'Failed to get project logs');
     return [];
   }
 
@@ -176,8 +201,12 @@ export function createAgentEventLogger(
   generationId?: string
 ): (event: AgentEvent) => void {
   return (event: AgentEvent) => {
-    // Log to console for immediate visibility
-    console.log(`[Agent:${event.agent || 'System'}] ${event.type}:`, event.data);
+    // Log to pino for immediate visibility
+    log.info({ 
+      agent: event.agent || 'System', 
+      eventType: event.type, 
+      data: event.data 
+    }, `Agent event: ${event.type}`);
     
     // Persist to database (async, don't await)
     logAgentEvent({ projectId, generationId, event }).catch(() => {
@@ -186,3 +215,25 @@ export function createAgentEventLogger(
   };
 }
 
+/**
+ * Log a tool call for debugging
+ */
+export function logToolCall(params: {
+  agentName: string;
+  toolName: string;
+  toolArgs: Record<string, unknown>;
+  toolResult?: unknown;
+  error?: string;
+}): void {
+  const { agentName, toolName, toolArgs, toolResult, error } = params;
+  
+  log.info({
+    agent: agentName,
+    tool: toolName,
+    args: toolArgs,
+    result: toolResult !== undefined 
+      ? (typeof toolResult === 'string' ? toolResult.slice(0, 200) : toolResult)
+      : undefined,
+    error,
+  }, `TOOL CALL: ${toolName}`);
+}

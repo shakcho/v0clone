@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { zValidator } from '@hono/zod-validator';
 import { supabase } from '../db/client';
 import type { GeneratedCode } from '../types';
+import { logger } from '../lib/logger';
 import { 
   startPreview, 
   stopPreview, 
@@ -16,6 +17,7 @@ import {
 } from '../services/preview/docker-preview';
 
 const preview = new Hono();
+const log = logger.child({ scope: 'preview-route' });
 
 // Validation schemas
 const startPreviewSchema = z.object({
@@ -65,7 +67,7 @@ preview.post('/start', zValidator('json', startPreviewSchema), async (c) => {
       },
     }, 200);
   } catch (error) {
-    console.error('[Preview] Start error:', error);
+    log.error({ err: error, generationId: body.generationId }, 'Start error');
     return c.json({
       error: `Failed to start preview: ${error instanceof Error ? error.message : 'Unknown error'}`,
     }, 500);
@@ -80,7 +82,7 @@ preview.post('/stop', zValidator('json', stopPreviewSchema), async (c) => {
     await stopPreview(generationId);
     return c.json({ success: true }, 200);
   } catch (error) {
-    console.error('[Preview] Stop error:', error);
+    log.error({ err: error, generationId }, 'Stop error');
     return c.json({
       error: `Failed to stop preview: ${error instanceof Error ? error.message : 'Unknown error'}`,
     }, 500);
@@ -148,7 +150,7 @@ preview.get('/status/:generationId', async (c) => {
       } : null,
     }, 200);
   } catch (error) {
-    console.error('[Preview] Status error:', error);
+    log.error({ err: error }, 'Status error');
     return c.json({ error: 'Failed to get status' }, 500);
   }
 });
@@ -160,7 +162,7 @@ preview.post('/clear-error/:generationId', async (c) => {
     await clearSessionError(generationId);
     return c.json({ success: true }, 200);
   } catch (error) {
-    console.error('[Preview] Clear error failed:', error);
+    log.error({ err: error }, 'Clear error failed');
     return c.json({ error: 'Failed to clear error' }, 500);
   }
 });
@@ -180,7 +182,7 @@ preview.get('/active', async (c) => {
       })),
     }, 200);
   } catch (error) {
-    console.error('[Preview] Active list error:', error);
+    log.error({ err: error }, 'Active list error');
     return c.json({ error: 'Failed to list sessions' }, 500);
   }
 });
@@ -191,7 +193,7 @@ preview.get('/stats', async (c) => {
     const stats = await getPreviewStats();
     return c.json(stats, 200);
   } catch (error) {
-    console.error('[Preview] Stats error:', error);
+    log.error({ err: error }, 'Stats error');
     return c.json({ error: 'Failed to get stats' }, 500);
   }
 });
@@ -202,7 +204,7 @@ preview.post('/stop-all', async (c) => {
     await stopAllPreviews();
     return c.json({ success: true, message: 'All previews stopped' }, 200);
   } catch (error) {
-    console.error('[Preview] Stop all error:', error);
+    log.error({ err: error }, 'Stop all error');
     return c.json({
       error: `Failed to stop all previews: ${error instanceof Error ? error.message : 'Unknown error'}`,
     }, 500);

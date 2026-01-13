@@ -2,14 +2,19 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { zValidator } from '@hono/zod-validator';
 import { supabase } from '../db/client';
+import { logger } from '../lib/logger';
 import { 
   introspectDataSource, 
   validatePostgreSQLConnection,
   getAvailableSchemas,
-  getAvailableTables 
+  getAvailableTables,
+  validateKognitosConnection,
+  getAvailableAutomations
 } from '../services/connectors';
 import { validateDataSource } from '../services/validation';
-import type { DataSource, DataSourceType, RestConfig, GraphQLConfig, PostgreSQLConfig } from '../types';
+import type { DataSource, DataSourceType, RestConfig, GraphQLConfig, PostgreSQLConfig, KognitosConfig } from '../types';
+
+const log = logger.child({ scope: 'data-sources-route' });
 
 const dataSources = new Hono();
 
@@ -44,18 +49,26 @@ const postgresqlConfigSchema = z.object({
   selectedSchemas: z.array(z.string()).optional(),
 });
 
+const kognitosConfigSchema = z.object({
+  type: z.literal('kognitos'),
+  organizationId: z.string().min(1, 'Organization ID is required'),
+  workspaceId: z.string().min(1, 'Workspace ID is required'),
+  apiKey: z.string().min(1, 'API Key is required'),
+  selectedAutomations: z.array(z.string()).optional(),
+});
+
 const createDataSourceSchema = z.object({
   projectId: z.string().uuid().optional(), // Optional - null for global data sources
-  type: z.enum(['rest', 'graphql', 'postgresql']),
+  type: z.enum(['rest', 'graphql', 'postgresql', 'kognitos']),
   name: z.string().min(1).max(255),
   description: z.string().optional(),
-  config: z.union([restConfigSchema, graphqlConfigSchema, postgresqlConfigSchema]),
+  config: z.union([restConfigSchema, graphqlConfigSchema, postgresqlConfigSchema, kognitosConfigSchema]),
 });
 
 const updateDataSourceSchema = z.object({
   name: z.string().min(1).max(255).optional(),
   description: z.string().optional(),
-  config: z.union([restConfigSchema, graphqlConfigSchema, postgresqlConfigSchema]).optional(),
+  config: z.union([restConfigSchema, graphqlConfigSchema, postgresqlConfigSchema, kognitosConfigSchema]).optional(),
 });
 
 // Helper function to format database row to DataSource type
@@ -71,7 +84,7 @@ function formatDataSource(row: Record<string, unknown>): DataSource {
     type: row.type as DataSourceType,
     name: String(row.name),
     description: row.description ? String(row.description) : undefined,
-    config: row.config as RestConfig | GraphQLConfig | PostgreSQLConfig,
+    config: row.config as RestConfig | GraphQLConfig | PostgreSQLConfig | KognitosConfig,
     schema,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
@@ -97,7 +110,7 @@ dataSources.get('/', async (c) => {
   const result = await query.order('created_at', { ascending: false });
 
   if (result.error) {
-    console.error('Database error:', result.error);
+    log.error({ err: result.error }, 'Database error');
     return c.json({ error: result.error.message || 'Database error' }, 500);
   }
 
@@ -124,7 +137,7 @@ dataSources.get('/:id', async (c) => {
     if (result.error.code === 'PGRST116') {
       return c.json({ error: 'Data source not found' }, 404);
     }
-    console.error('Database error:', result.error);
+    log.error({ err: result.error }, 'Database error');
     return c.json({ error: result.error.message || 'Database error' }, 500);
   }
 
@@ -158,7 +171,7 @@ dataSources.post('/', zValidator('json', createDataSourceSchema), async (c) => {
     .single();
 
   if (result.error) {
-    console.error('Database error:', result.error);
+    log.error({ err: result.error }, 'Database error');
     return c.json({ error: result.error.message || 'Database error' }, 500);
   }
 
@@ -195,7 +208,7 @@ dataSources.patch('/:id', zValidator('json', updateDataSourceSchema), async (c) 
     if (result.error.code === 'PGRST116') {
       return c.json({ error: 'Data source not found' }, 404);
     }
-    console.error('Database error:', result.error);
+    log.error({ err: result.error }, 'Database error');
     return c.json({ error: result.error.message || 'Database error' }, 500);
   }
 
@@ -221,7 +234,7 @@ dataSources.post('/:id/introspect', async (c) => {
     if (dsResult.error.code === 'PGRST116') {
       return c.json({ error: 'Data source not found' }, 404);
     }
-    console.error('Database error:', dsResult.error);
+    log.error({ err: dsResult.error }, 'Database error');
     return c.json({ error: dsResult.error.message || 'Database error' }, 500);
   }
 
@@ -247,7 +260,7 @@ dataSources.post('/:id/introspect', async (c) => {
       .single();
 
     if (updateResult.error) {
-      console.error('Database error:', updateResult.error);
+      log.error({ err: updateResult.error }, 'Database error');
       return c.json({ error: updateResult.error.message || 'Database error' }, 500);
     }
 
@@ -278,8 +291,7 @@ dataSources.post('/:id/introspect', async (c) => {
             question: p.userQuestion,
           })),
       };
-      console.log(`[Introspect] Data source ${dataSource.name} has blocking issues:`, 
-        validationResult.blockers.map(b => b.message).join(', '));
+      log.info({ dataSource: dataSource.name, blockers: validationResult.blockers.map(b => b.message) }, 'Data source has blocking issues');
     } else if (validationResult.warnings.length > 0) {
       response.validation = {
         canProceed: true,
@@ -289,10 +301,14 @@ dataSources.post('/:id/introspect', async (c) => {
 
     // Log dynamic parameters for debugging
     if (validationResult.dynamicParameters.length > 0) {
-      console.log(`[Introspect] Data source ${dataSource.name} has ${validationResult.dynamicParameters.length} dynamic parameters:`);
-      for (const param of validationResult.dynamicParameters) {
-        console.log(`  - ${param.name} (${param.location}): ${param.userQuestion}`);
-      }
+      log.debug({
+        dataSource: dataSource.name,
+        dynamicParameters: validationResult.dynamicParameters.map(p => ({
+          name: p.name,
+          location: p.location,
+          question: p.userQuestion,
+        })),
+      }, 'Data source has dynamic parameters');
     }
 
     return c.json(response, 200);
@@ -313,7 +329,7 @@ dataSources.delete('/:id', async (c) => {
     .eq('id', id);
 
   if (result.error) {
-    console.error('Database error:', result.error);
+    log.error({ err: result.error }, 'Database error');
     return c.json({ error: result.error.message || 'Database error' }, 500);
   }
 
@@ -349,7 +365,7 @@ dataSources.post('/link', zValidator('json', z.object({
     if (result.error.code === '23505') { // Unique violation
       return c.json({ error: 'Data source already linked to this project' }, 409);
     }
-    console.error('Database error:', result.error);
+    log.error({ err: result.error }, 'Database error');
     return c.json({ error: result.error.message || 'Database error' }, 500);
   }
 
@@ -368,7 +384,7 @@ dataSources.delete('/link/:projectId/:dataSourceId', async (c) => {
     .eq('data_source_id', dataSourceId);
 
   if (result.error) {
-    console.error('Database error:', result.error);
+    log.error({ err: result.error }, 'Database error');
     return c.json({ error: result.error.message || 'Database error' }, 500);
   }
 
@@ -386,7 +402,7 @@ dataSources.get('/linked/:projectId', async (c) => {
     .eq('project_id', projectId);
 
   if (linkResult.error) {
-    console.error('Database error:', linkResult.error);
+    log.error({ err: linkResult.error }, 'Database error');
     return c.json({ error: linkResult.error.message || 'Database error' }, 500);
   }
 
@@ -403,7 +419,7 @@ dataSources.get('/linked/:projectId', async (c) => {
     .in('id', linkedIds);
 
   if (dsResult.error) {
-    console.error('Database error:', dsResult.error);
+    log.error({ err: dsResult.error }, 'Database error');
     return c.json({ error: dsResult.error.message || 'Database error' }, 500);
   }
 
@@ -452,6 +468,198 @@ dataSources.post('/postgresql/tables', zValidator('json', z.object({
   } catch (error) {
     return c.json({ 
       error: `Failed to get tables: ${error instanceof Error ? error.message : 'Unknown error'}` 
+    }, 400);
+  }
+});
+
+// ============================================================================
+// Kognitos-specific endpoints
+// ============================================================================
+
+// Validate Kognitos connection
+dataSources.post('/kognitos/validate', zValidator('json', z.object({
+  organizationId: z.string().min(1),
+  workspaceId: z.string().min(1),
+  apiKey: z.string().min(1),
+})), async (c) => {
+  const { organizationId, workspaceId, apiKey } = c.req.valid('json');
+
+  const result = await validateKognitosConnection({
+    type: 'kognitos',
+    organizationId,
+    workspaceId,
+    apiKey,
+  });
+  return c.json(result, 200);
+});
+
+// Get available automations from Kognitos
+dataSources.post('/kognitos/automations', zValidator('json', z.object({
+  organizationId: z.string().min(1),
+  workspaceId: z.string().min(1),
+  apiKey: z.string().min(1),
+})), async (c) => {
+  const { organizationId, workspaceId, apiKey } = c.req.valid('json');
+
+  try {
+    const automations = await getAvailableAutomations({
+      type: 'kognitos',
+      organizationId,
+      workspaceId,
+      apiKey,
+    });
+    return c.json({ automations }, 200);
+  } catch (error) {
+    return c.json({ 
+      error: `Failed to get automations: ${error instanceof Error ? error.message : 'Unknown error'}` 
+    }, 400);
+  }
+});
+
+// ============================================================================
+// PostgreSQL sync endpoint
+// ============================================================================
+
+// Sync PostgreSQL tables - update selected schemas/tables and re-introspect
+dataSources.post('/:id/sync-tables', zValidator('json', z.object({
+  selectedSchemas: z.array(z.string()).optional(),
+  selectedTables: z.array(z.string()).optional(),
+})), async (c) => {
+  const id = c.req.param('id');
+  const { selectedSchemas, selectedTables } = c.req.valid('json');
+
+  // Get the existing data source
+  const dsResult = await supabase
+    .from('data_sources')
+    .select('*')
+    .eq('id', id)
+    .single();
+
+  if (dsResult.error || !dsResult.data) {
+    return c.json({ error: 'Data source not found' }, 404);
+  }
+
+  const dataSource = formatDataSource(dsResult.data as Record<string, unknown>);
+
+  if (dataSource.type !== 'postgresql') {
+    return c.json({ error: 'This endpoint is only for PostgreSQL data sources' }, 400);
+  }
+
+  const config = dataSource.config as PostgreSQLConfig;
+
+  try {
+    // Update the config with selected schemas/tables
+    const updatedConfig: PostgreSQLConfig = {
+      ...config,
+      selectedSchemas: selectedSchemas || config.selectedSchemas,
+      selectedTables: selectedTables || config.selectedTables,
+    };
+
+    // Update the config first
+    await supabase
+      .from('data_sources')
+      .update({ config: updatedConfig })
+      .eq('id', id);
+
+    // Re-introspect with the updated config
+    const schema = await introspectDataSource({
+      ...dataSource,
+      config: updatedConfig,
+    });
+
+    // Update the schema
+    const updateResult = await supabase
+      .from('data_sources')
+      .update({
+        config: updatedConfig,
+        schema_raw: schema.raw,
+        schema_parsed: schema.parsed,
+      })
+      .eq('id', id)
+      .select()
+      .single();
+
+    if (updateResult.error || !updateResult.data) {
+      return c.json({ error: 'Failed to update data source' }, 500);
+    }
+
+    return c.json({ 
+      dataSource: formatDataSource(updateResult.data as Record<string, unknown>) 
+    }, 200);
+  } catch (error) {
+    return c.json({ 
+      error: `Failed to sync tables: ${error instanceof Error ? error.message : 'Unknown error'}` 
+    }, 400);
+  }
+});
+
+// Sync Kognitos automations - refresh and update selected automations
+dataSources.post('/:id/sync-automations', zValidator('json', z.object({
+  selectedAutomationIds: z.array(z.string()),
+})), async (c) => {
+  const id = c.req.param('id');
+  const { selectedAutomationIds } = c.req.valid('json');
+
+  // Get the existing data source
+  const dsResult = await supabase
+    .from('data_sources')
+    .select('*')
+    .eq('id', id)
+    .single();
+
+  if (dsResult.error || !dsResult.data) {
+    return c.json({ error: 'Data source not found' }, 404);
+  }
+
+  const dataSource = formatDataSource(dsResult.data as Record<string, unknown>);
+
+  if (dataSource.type !== 'kognitos') {
+    return c.json({ error: 'This endpoint is only for Kognitos data sources' }, 400);
+  }
+
+  const config = dataSource.config as KognitosConfig;
+
+  try {
+    // Update the config with selected automation IDs
+    const updatedConfig: KognitosConfig = {
+      ...config,
+      selectedAutomations: selectedAutomationIds,
+    };
+
+    // Update the config first
+    await supabase
+      .from('data_sources')
+      .update({ config: updatedConfig })
+      .eq('id', id);
+
+    // Re-introspect with the updated config
+    const schema = await introspectDataSource({
+      ...dataSource,
+      config: updatedConfig,
+    });
+
+    // Update the schema
+    const updateResult = await supabase
+      .from('data_sources')
+      .update({
+        config: updatedConfig,
+        schema_raw: schema.raw,
+        schema_parsed: schema.parsed,
+      })
+      .eq('id', id)
+      .select()
+      .single();
+
+    if (updateResult.error || !updateResult.data) {
+      return c.json({ error: 'Failed to update data source' }, 500);
+    }
+
+    return c.json({ 
+      dataSource: formatDataSource(updateResult.data as Record<string, unknown>) 
+    }, 200);
+  } catch (error) {
+    return c.json({ 
+      error: `Failed to sync automations: ${error instanceof Error ? error.message : 'Unknown error'}` 
     }, 400);
   }
 });

@@ -24,6 +24,7 @@ The project uses a Next.js template with shadcn/ui pre-installed. DO NOT plan to
 - DropdownMenu, Popover, Progress, Slider, Switch, Textarea, Tooltip, Accordion
 - Any file under components/ui/* - these ALREADY EXIST
 - **package.json** - NEVER create or modify! The template has all dependencies pre-installed
+- **app/layout.tsx** - The root layout ALREADY EXISTS with proper CSS imports and error handling. DO NOT regenerate it!
 
 ONLY create app-specific components like:
 - CocktailCard.tsx (specific to cocktail app)
@@ -71,7 +72,22 @@ For CREATE intent:
 - Plan ONLY app-specific files, NOT basic UI components
 - Include: app/page.tsx, lib/api.ts, lib/types.ts, and app-specific components
 - Consider the data sources and their endpoints
+
+### Special Guidance for Kognitos Automations:
+
+If the data source is Kognitos:
+- **DO NOT** plan a generic "automation list" or "automation trigger" page
+- **DO** plan files for the SPECIFIC functionality described in the automation's EnglishCode
+- The UI should be tailored to the business process, not a generic automation runner
+- Example: If automation processes invoices, plan InvoiceProcessing.tsx, NOT AutomationList.tsx
+
+Key files to plan for Kognitos-based UIs:
+- app/page.tsx - Custom UI for the specific automation's purpose
+- lib/api.ts - API calls to trigger and fetch automation data
+- lib/types.ts - TypeScript types for the automation's inputs/outputs
+- components/[BusinessSpecific].tsx - Components specific to the automation's domain
 `;
+
 
     case 'update':
       return `
@@ -98,6 +114,13 @@ For FIX intent:
      ❌ WRONG: import { Tabs } from "@radix-ui/react-tabs"
      ✅ CORRECT: import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
    - This applies to ALL @radix-ui packages - they should use @/components/ui/* wrappers
+
+1b. **Module Not Found for @/styles/globals.css**:
+   - The CSS file is at app/globals.css, NOT @/styles/globals.css
+   - Fix the import in app/layout.tsx:
+     ❌ WRONG: import "@/styles/globals.css"
+     ✅ CORRECT: import "./globals.css"
+   - BETTER: Don't regenerate layout.tsx at all - it already exists with correct imports!
 
 2. **Module Not Found for other packages** (recharts, date-fns, etc.):
    - Add the package to the "dependencies" array in your response

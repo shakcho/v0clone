@@ -1,11 +1,10 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { generationsApi, chatApi, dataSourcesApi, type DataSource, type GenerationTask, type Project } from '@/lib/api';
 import { useStore, type ChatMessage, type InterruptQuestion, apiMessageToStore } from '@/lib/store';
 import { GenerationProgress } from '@/components/generation/generation-progress';
@@ -16,19 +15,23 @@ import {
   Globe, 
   GitBranch,
   User,
-  Bot,
+  Bot as BotIcon,
   Sparkles,
   Check,
   X,
   AlertTriangle,
   Plus,
+  Cpu,
+  Workflow,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { parseSelectionKey, formatErrorForDisplay, stripAnsiCodes, cleanMessageContent } from '@/lib/utils';
 
-const typeIcons = {
+const typeIcons: Record<string, React.ComponentType<{ className?: string }>> = {
   postgresql: Database,
   rest: Globe,
   graphql: GitBranch,
+  kognitos: Cpu,
 };
 
 interface ChatInterfaceProps {
@@ -56,9 +59,9 @@ export function ChatInterface({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   
   const {
-    chatMessages,
-    addChatMessage,
-    updateChatMessage,
+    chatMessagesByProject,
+    addChatMessage: addChatMessageToStore,
+    updateChatMessage: updateChatMessageInStore,
     addGeneration,
     setCurrentGeneration,
     isGenerating,
@@ -76,28 +79,77 @@ export function ChatInterface({
     setSuggestedInput,
   } = useStore();
 
+  // Get messages for the current project (memoized to prevent unnecessary re-renders)
+  const chatMessages = useMemo(() => {
+    return chatMessagesByProject[projectId] || [];
+  }, [chatMessagesByProject, projectId]);
+  
+  // Helper functions that bind projectId
+  const addChatMessage = useCallback(
+    (message: ChatMessage) => addChatMessageToStore(projectId, message),
+    [addChatMessageToStore, projectId]
+  );
+  const updateChatMessage = useCallback(
+    (id: string, updates: Partial<ChatMessage>) => updateChatMessageInStore(projectId, id, updates),
+    [updateChatMessageInStore, projectId]
+  );
+
   const availableSources = dataSources.filter((ds) => ds.schema);
   
-  // Get selected data sources that have schemas
-  const selectedSources = selectedDataSourceIds
-    .map(id => availableSources.find(ds => ds.id === id))
-    .filter((ds): ds is DataSource => ds !== undefined);
+  // Build a list of selected items (data sources or automations)
+  // Each item has: key (selection key), name, type, icon, dataSource
+  interface SelectedItem {
+    key: string;  // The full selection key (dataSourceId or dataSourceId:automationId)
+    name: string;
+    type: DataSource['type'];
+    isAutomation: boolean;
+    dataSource: DataSource;
+  }
+  
+  const selectedItems = useMemo(() => {
+    const items: SelectedItem[] = [];
+    
+    for (const selectionKey of selectedDataSourceIds) {
+      const parsed = parseSelectionKey(selectionKey);
+      const ds = availableSources.find(d => d.id === parsed.dataSourceId);
+      
+      if (!ds) continue;
+      
+      if (parsed.isAutomation && ds.type === 'kognitos') {
+        // This is a Kognitos automation selection
+        const kognitos = (ds.schema?.parsed as { kognitos?: { automations?: Array<{ id: string; displayName?: string; name?: string }> } })?.kognitos;
+        const automation = kognitos?.automations?.find(a => a.id === parsed.automationId);
+        
+        if (automation) {
+          items.push({
+            key: selectionKey,
+            name: automation.displayName || automation.name || parsed.automationId!,
+            type: 'kognitos',
+            isAutomation: true,
+            dataSource: ds,
+          });
+        }
+      } else {
+        // Regular data source selection
+        items.push({
+          key: selectionKey,
+          name: ds.name,
+          type: ds.type,
+          isAutomation: false,
+          dataSource: ds,
+        });
+      }
+    }
+    
+    return items;
+  }, [selectedDataSourceIds, availableSources]);
+  
 
   // Scroll to bottom when messages change
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [chatMessages, generationProgress]);
   
-  // Debug log messages
-  useEffect(() => {
-    console.log('[ChatInterface] Messages updated:', chatMessages.length, chatMessages.map(m => ({
-      id: m.id.slice(0, 8),
-      role: m.role,
-      content: m.content?.slice(0, 50) || '(empty)',
-      status: m.status,
-    })));
-  }, [chatMessages]);
-
   // Populate input field when suggestedInput is set (e.g., from error auto-fix)
   useEffect(() => {
     if (suggestedInput) {
@@ -333,8 +385,34 @@ export function ChatInterface({
             console.log('  - currentGeneration:', storeState.currentGeneration?.id);
             console.log('  - generations count:', storeState.generations.length);
             
-            const fileCount = data.generation?.generatedCode?.files?.length || 0;
-            const completedContent = `✨ Generated ${fileCount} files for your UI! Check out the code on the right panel.`;
+            // Use the operation summary from the backend if available
+            // Type assertion needed because the SSE response can include additional fields
+            const rawData = data as { 
+              generation: typeof data.generation;
+              operationSummary?: {
+                intent?: string;
+                message?: string;
+                filesCreated?: string[];
+                filesUpdated?: string[];
+                fileCount?: number;
+              };
+            };
+            const operationSummary = rawData.operationSummary;
+            
+            // Build a descriptive message based on what the agent actually did
+            let completedContent: string;
+            if (operationSummary?.message) {
+              // Use the backend-provided message
+              completedContent = operationSummary.message;
+              // Add details about files if it was a multi-file operation
+              if (operationSummary.fileCount && operationSummary.fileCount > 1) {
+                completedContent += `\n\nCheck out the code on the right panel.`;
+              }
+            } else {
+              // Fallback to generic message
+              const fileCount = data.generation?.generatedCode?.files?.length || 0;
+              completedContent = `✨ Generated ${fileCount} files for your UI! Check out the code on the right panel.`;
+            }
             
             // Update local state
             updateChatMessage(assistantMessageId, {
@@ -367,47 +445,58 @@ export function ChatInterface({
             // Log the full error for debugging
             console.error('[Generation Error]', data.message);
             
-            const errorContent = `❌ **Generation Failed**\n\n${data.message}`;
+            // ALWAYS format the error for clean display (strips ANSI codes, extracts key info)
+            const errorInfo = formatErrorForDisplay(data.message);
             
-            // Update local state
+            // User-friendly content for chat bubble - no "attempting to fix" since auto-fix happens at preview level
+            const userFriendlyContent = `❌ **${errorInfo.title}**\n\n${errorInfo.summary}${errorInfo.file ? `\n\n📁 \`${errorInfo.file}${errorInfo.line ? `:${errorInfo.line}` : ''}\`` : ''}`;
+            
+            // Update local state with user-friendly message
             updateChatMessage(assistantMessageId, {
-              content: errorContent,
+              content: userFriendlyContent,
               status: 'failed',
             });
             
-            // Persist to backend
+            // Persist to backend with user-friendly message (UI display)
             chatApi.update(assistantMessageId, {
-              content: errorContent,
+              content: userFriendlyContent,
               status: 'failed',
             }).catch(console.error);
             
-            // Keep the progress state with error for debugging visibility
+            // Keep the progress state with FULL error (stripped of ANSI) for debugging visibility and LLM processing
+            const cleanFullError = stripAnsiCodes(data.message);
             const currentProgress = useStore.getState().generationProgress;
             if (currentProgress) {
-              // Add error to debug logs so it's preserved
+              // Add FULL cleaned error to debug logs so it's preserved for LLM
               addDebugLog({
                 type: 'event',
                 label: 'ERROR',
-                content: data.message,
+                content: cleanFullError, // Full error for LLM (but without ANSI codes)
               });
               
               setGenerationProgress({
                 ...currentProgress,
-                error: data.message,
+                error: cleanFullError, // Store clean version
                 isComplete: true,
-                // Don't clear tasks or debug logs - keep them visible
               });
             }
             
             setIsGenerating(false);
-            toast.error(data.message);
+            // Show clean error in toast too
+            toast.error(`${errorInfo.title}: ${errorInfo.summary}`);
           },
           
           onInterrupted: async (data) => {
             console.log('[ChatInterface] Generation interrupted - user input required:', data);
             
+            // Guard against missing interrupt data
+            if (!data.interrupt) {
+              console.warn('[ChatInterface] Received interrupted event but data.interrupt is undefined');
+              return;
+            }
+            
             // Build a message showing the questions
-            const questions = data.interrupt?.questions || [];
+            const questions = data.interrupt.questions || [];
             const questionsText = questions
               .map((q, i) => {
                 // Handle both string questions and object questions
@@ -417,7 +506,8 @@ export function ChatInterface({
               })
               .join('\n\n');
             
-            const interruptContent = `⚠️ **I need some information before I can continue**\n\n${data.interrupt.message}\n\n${questionsText}\n\n_Please provide the answers and try again._`;
+            const interruptMessage = data.interrupt.message || 'Additional information is required.';
+            const interruptContent = `⚠️ **I need some information before I can continue**\n\n${interruptMessage}\n\n${questionsText}\n\n_Please provide the answers and try again._`;
             
             // Update local state
             updateChatMessage(assistantMessageId, {
@@ -457,7 +547,7 @@ export function ChatInterface({
             
             setPendingInterrupt({
               questions: interruptQuestions,
-              message: data.interrupt.message,
+              message: interruptMessage,
               timestamp: new Date(),
             });
             
@@ -505,37 +595,42 @@ export function ChatInterface({
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       console.error('[Generation Catch Error]', errorMessage);
       
-      const errorContent = `❌ **Generation Failed**\n\n${errorMessage}`;
+      // ALWAYS format the error for clean display
+      const errorInfo = formatErrorForDisplay(errorMessage);
       
-      // Update local state
+      // User-friendly content for chat bubble
+      const userFriendlyContent = `❌ **${errorInfo.title}**\n\n${errorInfo.summary}${errorInfo.file ? `\n\n📁 \`${errorInfo.file}${errorInfo.line ? `:${errorInfo.line}` : ''}\`` : ''}`;
+      
+      // Update local state with user-friendly message
       updateChatMessage(assistantMessageId, {
-        content: errorContent,
+        content: userFriendlyContent,
         status: 'failed',
       });
       
-      // Persist to backend
+      // Persist to backend with user-friendly message
       chatApi.update(assistantMessageId, {
-        content: errorContent,
+        content: userFriendlyContent,
         status: 'failed',
       }).catch(console.error);
       
       // Keep the progress state for debugging - don't set to null
+      const cleanFullError = stripAnsiCodes(errorMessage);
       const currentProgress = useStore.getState().generationProgress;
       if (currentProgress) {
         addDebugLog({
           type: 'event',
           label: 'CONNECTION ERROR',
-          content: errorMessage,
+          content: cleanFullError,
         });
         setGenerationProgress({
           ...currentProgress,
-          error: errorMessage,
+          error: cleanFullError,
           isComplete: true,
         });
       }
       
       setIsGenerating(false);
-      toast.error(errorMessage);
+      toast.error(`${errorInfo.title}: ${errorInfo.summary}`);
     }
   };
 
@@ -569,19 +664,19 @@ export function ChatInterface({
         }`}>
           {isUser ? <User className="h-4 w-4" /> : 
            isPending ? <AlertTriangle className="h-4 w-4 text-amber-500" /> :
-           <Bot className="h-4 w-4" />}
+           <BotIcon className="h-4 w-4" />}
         </div>
 
         {/* Message content */}
-        <div className={`flex-1 max-w-[85%] ${isUser ? 'text-right' : ''}`}>
+        <div className={`flex-1 max-w-[85%] min-w-0 ${isUser ? 'text-right' : ''}`}>
           {/* User message bubble */}
           {isUser ? (
-            <div className="inline-block rounded-2xl px-4 py-2.5 bg-primary text-primary-foreground">
-              <p className="text-sm whitespace-pre-wrap">{message.content}</p>
+            <div className="inline-block rounded-2xl px-4 py-2.5 bg-primary text-primary-foreground shadow-sm max-w-full">
+              <p className="text-sm whitespace-pre-wrap break-words overflow-hidden">{cleanMessageContent(message.content)}</p>
             </div>
           ) : (
             /* Assistant message - always show content and progress */
-            <div className="space-y-3">
+            <div className="space-y-3 max-w-full">
               {/* Show generation progress component if this message has generation progress */}
               {showProgress && (
                 <GenerationProgress />
@@ -589,12 +684,12 @@ export function ChatInterface({
               
               {/* Always show the message content (including error messages) */}
               {message.content && (
-                <div className={`inline-block rounded-2xl px-4 py-2.5 ${
+                <div className={`rounded-2xl px-4 py-2.5 max-w-full overflow-hidden ${
                   isFailed ? 'bg-destructive/10 border border-destructive/20' : 
                   isPending ? 'bg-amber-500/10 border border-amber-500/20' :
                   'bg-muted'
                 }`}>
-                  <div className={`text-sm prose prose-sm dark:prose-invert max-w-none ${
+                  <div className={`text-sm prose prose-sm dark:prose-invert max-w-none break-words overflow-hidden [overflow-wrap:anywhere] ${
                     isFailed ? 'text-destructive' : 
                     isPending ? 'text-amber-700 dark:text-amber-300' : ''
                   }`}>
@@ -602,15 +697,19 @@ export function ChatInterface({
                       components={{
                         // Style links
                         a: ({ children, ...props }) => (
-                          <a className="text-primary hover:underline" {...props}>{children}</a>
+                          <a className="text-primary hover:underline break-all" {...props}>{children}</a>
                         ),
-                        // Style code blocks
+                        // Style code blocks - with scrolling for long content
                         code: ({ children, ...props }) => (
-                          <code className="bg-muted px-1.5 py-0.5 rounded text-xs" {...props}>{children}</code>
+                          <code className="bg-muted/50 px-1.5 py-0.5 rounded text-xs break-all" {...props}>{children}</code>
+                        ),
+                        // Style pre blocks (code blocks) - scrollable
+                        pre: ({ children }) => (
+                          <pre className="bg-muted/50 p-2 rounded text-xs overflow-x-auto max-w-full mb-2">{children}</pre>
                         ),
                         // Style paragraphs
                         p: ({ children }) => (
-                          <p className="mb-2 last:mb-0">{children}</p>
+                          <p className="mb-2 last:mb-0 break-words">{children}</p>
                         ),
                         // Style lists
                         ul: ({ children }) => (
@@ -639,7 +738,8 @@ export function ChatInterface({
                         ),
                       }}
                     >
-                      {message.content}
+                      {/* Clean up error messages and strip ANSI codes for clean display */}
+                      {cleanMessageContent(message.content)}
                     </ReactMarkdown>
                   </div>
                 </div>
@@ -686,24 +786,29 @@ export function ChatInterface({
       {/* Data source selector - shows selected sources as tags */}
       <div className="flex-shrink-0 p-3 border-b bg-muted/30">
         <div className="flex items-center gap-2 flex-wrap min-h-[28px]">
-          {/* Selected sources as removable tags */}
-          {selectedSources.length > 0 ? (
+          {/* Selected sources/automations as removable tags */}
+          {selectedItems.length > 0 ? (
             <>
-              {selectedSources.map((ds) => {
-                const Icon = typeIcons[ds.type];
+              {selectedItems.map((item) => {
+                // Use Workflow icon for automations, otherwise use the type icon
+                const Icon = item.isAutomation ? Workflow : typeIcons[item.type];
                 return (
                   <Badge
-                    key={ds.id}
+                    key={item.key}
                     variant="secondary"
-                    className="gap-1.5 text-xs py-1 px-2 bg-primary/10 border-primary/20 text-primary hover:bg-primary/15"
+                    className={`gap-1.5 text-xs py-1 px-2 hover:bg-primary/15 ${
+                      item.isAutomation 
+                        ? 'bg-violet-500/10 border-violet-500/20 text-violet-700 dark:text-violet-300'
+                        : 'bg-primary/10 border-primary/20 text-primary'
+                    }`}
                   >
                     <Icon className="h-3 w-3" />
-                    <span>{ds.name}</span>
+                    <span>{item.name}</span>
                     <button
-                      onClick={() => !isGenerating && onRemoveDataSource(ds.id)}
+                      onClick={() => !isGenerating && onRemoveDataSource(item.key)}
                       disabled={isGenerating}
                       className="ml-1 hover:bg-primary/20 rounded-full p-0.5 -mr-1"
-                      title="Remove from project"
+                      title={item.isAutomation ? 'Remove automation' : 'Remove data source'}
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -720,15 +825,14 @@ export function ChatInterface({
             onClick={onOpenDataSources}
           >
             <Plus className="h-3 w-3" />
-            {selectedSources.length === 0 ? 'Add data sources' : 'Add more'}
+            {selectedItems.length === 0 ? 'Add data sources' : 'Add more'}
           </Badge>
         </div>
       </div>
 
       {/* Messages area - fixed height with internal scroll */}
-      <div className="flex-1 min-h-0 overflow-hidden">
-        <ScrollArea className="h-full">
-          <div className="p-4 space-y-4">
+      <div className="flex-1 min-h-0 overflow-auto">
+        <div className="p-4 space-y-4">
           {chatMessages.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-full min-h-[300px] text-center">
               <div className="w-12 h-12 rounded-full bg-primary/10 flex items-center justify-center mb-4">
@@ -795,8 +899,7 @@ export function ChatInterface({
             chatMessages.map(renderMessage)
           )}
           <div ref={messagesEndRef} />
-          </div>
-        </ScrollArea>
+        </div>
       </div>
 
       {/* Input area */}

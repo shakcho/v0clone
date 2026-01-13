@@ -93,6 +93,29 @@ export const dataSourcesApi = {
         body: JSON.stringify({ connectionString, schemas }),
       }
     ),
+  /** Sync PostgreSQL tables - re-introspects with selected schemas/tables */
+  syncPostgresTables: (dataSourceId: string, selectedSchemas?: string[], selectedTables?: string[]) =>
+    fetcher<{ dataSource: DataSource }>(`/api/data-sources/${dataSourceId}/sync-tables`, {
+      method: 'POST',
+      body: JSON.stringify({ selectedSchemas, selectedTables }),
+    }),
+  // Kognitos-specific methods
+  validateKognitos: (organizationId: string, workspaceId: string, apiKey: string) =>
+    fetcher<{ valid: boolean; error?: string }>('/api/data-sources/kognitos/validate', {
+      method: 'POST',
+      body: JSON.stringify({ organizationId, workspaceId, apiKey }),
+    }),
+  getKognitosAutomations: (organizationId: string, workspaceId: string, apiKey: string) =>
+    fetcher<{ automations: KognitosAutomation[] }>('/api/data-sources/kognitos/automations', {
+      method: 'POST',
+      body: JSON.stringify({ organizationId, workspaceId, apiKey }),
+    }),
+  /** Sync Kognitos automations - re-fetches all automations and updates selected ones */
+  syncKognitosAutomations: (dataSourceId: string, selectedAutomationIds: string[]) =>
+    fetcher<{ dataSource: DataSource }>(`/api/data-sources/${dataSourceId}/sync-automations`, {
+      method: 'POST',
+      body: JSON.stringify({ selectedAutomationIds }),
+    }),
 };
 
 // Generation stream event types
@@ -664,10 +687,10 @@ export interface UpdateProjectData {
 export interface DataSource {
   id: string;
   projectId?: string | null; // Optional - null means global/shared data source
-  type: 'rest' | 'graphql' | 'postgresql';
+  type: 'rest' | 'graphql' | 'postgresql' | 'kognitos';
   name: string;
   description?: string;
-  config: RestConfig | GraphQLConfig | PostgreSQLConfig;
+  config: RestConfig | GraphQLConfig | PostgreSQLConfig | KognitosConfig;
   schema?: {
     raw: string;
     parsed: unknown;
@@ -701,18 +724,51 @@ export interface PostgreSQLConfig {
   selectedSchemas?: string[];
 }
 
+export interface KognitosConfig {
+  type: 'kognitos';
+  organizationId: string;
+  workspaceId: string;
+  apiKey: string;
+  selectedAutomations?: string[];
+}
+
+export interface KognitosInputSpec {
+  name: string;
+  type?: string;
+  scalarType?: string;
+  description?: string;
+  required?: boolean;
+  default?: unknown;
+}
+
+export interface KognitosAutomation {
+  id: string;  // Extracted from resource path (last segment)
+  name: string;  // Full resource path
+  displayName?: string;  // Human-readable name
+  description?: string;
+  englishCode?: string;  // Natural language description of automation
+  code?: string;  // The actual automation code
+  inputSpecs?: KognitosInputSpec[];
+  status: 'active' | 'inactive' | 'draft';
+  version?: string;
+  latestPublishedVersion?: string;
+  createdAt: string;
+  updatedAt: string;
+  publishedAt?: string;
+}
+
 export interface CreateDataSourceData {
   projectId?: string; // Optional - omit for global data sources
-  type: 'rest' | 'graphql' | 'postgresql';
+  type: 'rest' | 'graphql' | 'postgresql' | 'kognitos';
   name: string;
   description?: string;
-  config: RestConfig | GraphQLConfig | PostgreSQLConfig;
+  config: RestConfig | GraphQLConfig | PostgreSQLConfig | KognitosConfig;
 }
 
 export interface UpdateDataSourceData {
   name?: string;
   description?: string;
-  config?: RestConfig | GraphQLConfig | PostgreSQLConfig;
+  config?: RestConfig | GraphQLConfig | PostgreSQLConfig | KognitosConfig;
 }
 
 export interface Generation {

@@ -2,7 +2,10 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { zValidator } from '@hono/zod-validator';
 import { supabase } from '../db/client';
+import { logger } from '../lib/logger';
 import type { Deployment, DeploymentStatus, GeneratedCode } from '../types';
+
+const log = logger.child({ scope: 'deployments-route' });
 
 const deployments = new Hono();
 
@@ -180,7 +183,7 @@ async function deployToVercel(
       .eq('id', deploymentId);
 
   } catch (error) {
-    console.error('Vercel deployment failed:', error);
+    log.error({ err: error }, 'Vercel deployment failed');
     await supabase
       .from('deployments')
       .update({

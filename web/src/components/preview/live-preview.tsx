@@ -6,6 +6,7 @@ import { Loader2, RefreshCw, AlertCircle, ExternalLink, Play, Square, Terminal, 
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useStore, type PreviewError, type PreviewSession } from '@/lib/store';
+import { formatErrorForDisplay } from '@/lib/utils';
 
 interface LivePreviewProps {
   generatedCode: GeneratedCode;
@@ -540,67 +541,73 @@ export function LivePreview({ generatedCode, onRequestFix, autoFix = true }: Liv
       </div>
 
       {/* Error banner - shows auto-fixing status */}
-      {buildError && (
-        <div className={`flex-shrink-0 border-b px-3 py-2 ${
-          isGenerating || isAutoFixing 
-            ? 'bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800' 
-            : 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800'
-        }`}>
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-2 flex-1 min-w-0">
-              {isGenerating || isAutoFixing ? (
-                <Loader2 className="h-4 w-4 text-amber-500 mt-0.5 flex-shrink-0 animate-spin" />
-              ) : (
-                <AlertCircle className="h-4 w-4 text-red-500 mt-0.5 flex-shrink-0" />
-              )}
-              <div className="text-sm min-w-0">
-                <p className={`font-medium ${
-                  isGenerating || isAutoFixing 
-                    ? 'text-amber-700 dark:text-amber-400' 
-                    : 'text-red-700 dark:text-red-400'
-                }`}>
-                  {isGenerating || isAutoFixing 
-                    ? '🔧 Auto-fixing...' 
-                    : buildError.type === 'module' 
-                      ? 'Module Not Found' 
-                      : buildError.type === 'runtime'
-                        ? 'Runtime Error'
-                        : 'Build Error'
-                  }
-                </p>
-                <p className={`text-xs mt-0.5 truncate ${
-                  isGenerating || isAutoFixing 
-                    ? 'text-amber-600 dark:text-amber-300' 
-                    : 'text-red-600 dark:text-red-300'
-                }`}>
-                  {buildError.message}
-                </p>
-                {buildError.file && (
-                  <p className={`text-xs mt-0.5 font-mono ${
-                    isGenerating || isAutoFixing 
-                      ? 'text-amber-500 dark:text-amber-400' 
-                      : 'text-red-500 dark:text-red-400'
-                  }`}>
-                    {buildError.file}{buildError.line ? `:${buildError.line}` : ''}
-                  </p>
+      {buildError && (() => {
+        // Always format error for clean, user-friendly display
+        const errorInfo = formatErrorForDisplay(buildError.message);
+        
+        const displayTitle = isGenerating || isAutoFixing 
+          ? '🔧 Auto-fixing...' 
+          : errorInfo.title;
+        
+        const displayMessage = errorInfo.summary;
+        const displayFile = errorInfo.file || buildError.file;
+        const displayLine = errorInfo.line || buildError.line;
+        
+        return (
+          <div className={`flex-shrink-0 border-b px-3 py-2 ${
+            isGenerating || isAutoFixing 
+              ? 'bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800' 
+              : 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800'
+          }`}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2 flex-1 min-w-0">
+                {isGenerating || isAutoFixing ? (
+                  <Loader2 className="h-4 w-4 text-amber-500 mt-0.5 flex-shrink-0 animate-spin" />
+                ) : (
+                  <AlertCircle className="h-4 w-4 text-red-500 mt-0.5 flex-shrink-0" />
                 )}
+                <div className="text-sm min-w-0">
+                  <p className={`font-medium ${
+                    isGenerating || isAutoFixing 
+                      ? 'text-amber-700 dark:text-amber-400' 
+                      : 'text-red-700 dark:text-red-400'
+                  }`}>
+                    {displayTitle}
+                  </p>
+                  <p className={`text-xs mt-0.5 ${
+                    isGenerating || isAutoFixing 
+                      ? 'text-amber-600 dark:text-amber-300' 
+                      : 'text-red-600 dark:text-red-300'
+                  }`} title={buildError.message}>
+                    {displayMessage}
+                  </p>
+                  {displayFile && (
+                    <p className={`text-xs mt-0.5 font-mono ${
+                      isGenerating || isAutoFixing 
+                        ? 'text-amber-500 dark:text-amber-400' 
+                        : 'text-red-500 dark:text-red-400'
+                    }`}>
+                      {displayFile}{displayLine ? `:${displayLine}` : ''}
+                    </p>
+                  )}
+                </div>
               </div>
+              {/* Manual fix button - fallback if auto-fix doesn't work */}
+              {!autoFix && !isGenerating && (
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  onClick={handleFixError}
+                  className="gap-1.5 flex-shrink-0"
+                >
+                  <Wrench className="h-3.5 w-3.5" />
+                  Fix Error
+                </Button>
+              )}
             </div>
-            {/* Manual fix button - fallback if auto-fix doesn't work */}
-            {!autoFix && !isGenerating && (
-              <Button
-                size="sm"
-                variant="destructive"
-                onClick={handleFixError}
-                className="gap-1.5 flex-shrink-0"
-              >
-                <Wrench className="h-3.5 w-3.5" />
-                Fix Error
-              </Button>
-            )}
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Preview iframe */}
       <div className="flex-1 relative min-h-0">

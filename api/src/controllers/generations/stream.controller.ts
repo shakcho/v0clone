@@ -16,6 +16,9 @@ import {
 import { orchestrate, type OrchestratorResult } from '../../services/agents/orchestrator';
 import type { DataSource, GeneratedCode } from '../../types';
 import type { PlanningResult } from '../../services/agents/types';
+import { logger } from '../../lib/logger';
+
+const log = logger.child({ scope: 'stream-controller' });
 
 interface StreamRequestBody {
   projectId: string;
@@ -48,12 +51,12 @@ export async function streamGeneration(c: Context) {
   if (projectDataSourceIds.length > 0) {
     try {
       dataSources = await dataSourceService.loadDataSources(projectDataSourceIds);
-      console.log(`[Stream] Using ${dataSources.length} data source(s) from project`);
+      log.info({ count: dataSources.length }, 'Using data sources from project');
     } catch (error) {
       return c.json({ error: 'Failed to load data sources' }, 500);
     }
   } else {
-    console.log(`[Stream] No data sources configured (building static UI)`);
+    log.info('No data sources configured (building static UI)');
   }
 
   // ========================================================================
@@ -113,7 +116,7 @@ export async function streamGeneration(c: Context) {
     const reason = incompleteFiles.length > 0 
       ? `resuming with ${incompleteFiles.length} files`
       : `retrying (was ${incompleteGeneration.status})`;
-    console.log(`[Stream] REUSING generation v${currentVersion} - ${reason}`);
+    log.info({ version: currentVersion, reason }, 'REUSING generation');
     
     await generationRepository.updateGenerationStatus(generationId, 'generating');
   } else {
@@ -122,7 +125,7 @@ export async function streamGeneration(c: Context) {
     // - First generation (no previous)
     // - New CREATE/UPDATE after successful completion
     currentVersion = await generationRepository.getNextVersion(body.projectId);
-    console.log(`[Stream] Starting NEW generation v${currentVersion}`);
+    log.info({ version: currentVersion }, 'Starting NEW generation');
 
     const newGeneration = await generationRepository.createGeneration({
       projectId: body.projectId,
@@ -176,23 +179,23 @@ export async function streamGeneration(c: Context) {
           try {
             await generationRepository.addFileToGeneration(generationId, file);
           } catch (err) {
-            console.error(`Failed to persist file ${file.path}:`, err);
+            log.error({ err, path: file.path }, 'Failed to persist file');
           }
         },
       });
 
       // Handle result
-      console.log(`[Stream] Orchestrator returned:`, {
+      log.info({
         success: result.success,
         hasInterrupt: !!result.interrupt,
         hasError: !!result.error,
         filesCount: result.generatedCode?.files?.length ?? 'N/A',
-      });
+      }, 'Orchestrator returned');
       
       await handleOrchestratorResult(stream, result, generationId, body.projectId, currentVersion);
 
     } catch (error) {
-      console.error('[Stream] Error:', error);
+      log.error({ err: error }, 'Stream error');
       await stream.writeSSE({
         event: 'error',
         data: JSON.stringify({
@@ -237,13 +240,19 @@ async function handleOrchestratorResult(
   try {
     if (result.interrupt) {
       // Handle interrupt (needs user input)
-      console.log(`[Stream] Interrupt: ${result.interrupt.type} - ${result.interrupt.questions?.length || 0} questions`);
+      log.info({ type: result.interrupt.type, questions: result.interrupt.questions?.length || 0 }, 'Interrupt');
       await stream.writeSSE({
         event: 'interrupted',
         data: JSON.stringify({
-          type: result.interrupt.type,
-          message: result.interrupt.message,
-          questions: result.interrupt.questions,
+          generationId,
+          version,
+          message: result.interrupt.message || 'Additional information required',
+          interrupt: {
+            type: result.interrupt.type,
+            message: result.interrupt.message,
+            questions: result.interrupt.questions || [],
+            issues: [], // For compatibility with frontend types
+          },
         }),
       });
 
@@ -253,7 +262,7 @@ async function handleOrchestratorResult(
 
     if (!result.success) {
       // Handle failure
-      console.log(`[Stream] Generation failed: ${result.error}`);
+      log.info({ error: result.error }, 'Generation failed');
       await stream.writeSSE({
         event: 'error',
         data: JSON.stringify({ message: result.error || 'Generation failed' }),
@@ -265,7 +274,7 @@ async function handleOrchestratorResult(
 
     // Handle success - validate the result
     if (!result.generatedCode) {
-      console.error('[Stream] BUG: success=true but generatedCode is missing');
+      log.error('BUG: success=true but generatedCode is missing');
       await stream.writeSSE({
         event: 'error',
         data: JSON.stringify({ message: 'Generation completed but no code was produced' }),
@@ -277,7 +286,7 @@ async function handleOrchestratorResult(
     // Validate generated code structure
     const files = result.generatedCode.files || [];
     if (files.length === 0) {
-      console.error('[Stream] BUG: generatedCode.files is empty');
+      log.error('BUG: generatedCode.files is empty');
       await stream.writeSSE({
         event: 'error',
         data: JSON.stringify({ message: 'Generation completed but no files were produced' }),
@@ -293,7 +302,7 @@ async function handleOrchestratorResult(
       devDependencies: result.generatedCode.devDependencies || {},
     };
 
-    console.log(`[Stream] Saving ${files.length} files to database...`);
+    log.info({ count: files.length }, 'Saving files to database');
     
     let updatedGeneration: GenerationRow;
     try {
@@ -302,9 +311,9 @@ async function handleOrchestratorResult(
         safeGeneratedCode,
         'completed'
       );
-      console.log(`[Stream] Database updated successfully`);
+      log.debug('Database updated successfully');
     } catch (dbError) {
-      console.error('[Stream] Database update failed:', dbError);
+      log.error({ err: dbError }, 'Database update failed');
       await stream.writeSSE({
         event: 'error',
         data: JSON.stringify({ 
@@ -315,25 +324,29 @@ async function handleOrchestratorResult(
       return;
     }
 
+    // Build operation summary for the frontend
+    const operationSummary = buildOperationSummary(result, files);
+    
     // Send done event
-    console.log(`[Stream] Sending done event...`);
+    log.debug('Sending done event');
     try {
       await stream.writeSSE({
         event: 'done',
         data: JSON.stringify({
           generation: generationRepository.formatGeneration(updatedGeneration),
+          operationSummary,
         }),
       });
-      console.log(`[Stream] Done event sent - v${version} with ${files.length} files`);
+      log.info({ version, filesCount: files.length, intent: result.intent.intent }, 'Done event sent');
     } catch (sseError) {
       // SSE write failed - client may have disconnected
-      console.error('[Stream] Failed to send done event (client disconnected?):', sseError);
+      log.error({ err: sseError }, 'Failed to send done event (client disconnected?)');
       // Don't update status - generation was successful even if we couldn't notify client
     }
     
   } catch (error) {
     // Catch-all for any unexpected errors
-    console.error('[Stream] Unexpected error in handleOrchestratorResult:', error);
+    log.error({ err: error }, 'Unexpected error in handleOrchestratorResult');
     try {
       await stream.writeSSE({
         event: 'error',
@@ -343,8 +356,84 @@ async function handleOrchestratorResult(
       });
       await generationRepository.updateGenerationStatus(generationId, 'failed');
     } catch {
-      console.error('[Stream] Failed to send error event to client');
+      log.error('Failed to send error event to client');
     }
   }
 }
 
+/**
+ * Build a user-friendly operation summary based on what the agent did
+ */
+function buildOperationSummary(
+  result: OrchestratorResult,
+  files: GeneratedFile[]
+): {
+  intent: string;
+  message: string;
+  filesCreated: string[];
+  filesUpdated: string[];
+  fileCount: number;
+} {
+  const intent = result.intent.intent;
+  const filesCreated: string[] = [];
+  const filesUpdated: string[] = [];
+  
+  // Categorize files by operation (if available in file metadata)
+  for (const file of files) {
+    // Check if file has operation metadata (from the generation agent)
+    const operation = (file as { operation?: string }).operation;
+    if (operation === 'update') {
+      filesUpdated.push(file.path);
+    } else {
+      filesCreated.push(file.path);
+    }
+  }
+  
+  // Build appropriate message based on intent
+  let message: string;
+  switch (intent) {
+    case 'fix':
+      if (filesUpdated.length === 1) {
+        message = `🔧 Fixed ${filesUpdated[0]}`;
+      } else if (filesUpdated.length > 1) {
+        message = `🔧 Fixed ${filesUpdated.length} files: ${filesUpdated.join(', ')}`;
+      } else if (filesCreated.length === 1) {
+        message = `🔧 Created missing file: ${filesCreated[0]}`;
+      } else {
+        message = `🔧 Applied ${files.length} fix${files.length > 1 ? 'es' : ''}`;
+      }
+      break;
+      
+    case 'update':
+      if (filesUpdated.length === 1) {
+        message = `✏️ Updated ${filesUpdated[0]}`;
+      } else if (filesUpdated.length > 0) {
+        message = `✏️ Updated ${filesUpdated.length} files`;
+      } else {
+        message = `✏️ Made ${files.length} update${files.length > 1 ? 's' : ''}`;
+      }
+      break;
+      
+    case 'create':
+    default:
+      if (files.length === 1) {
+        message = `✨ Created ${files[0].path}`;
+      } else {
+        message = `✨ Generated ${files.length} files for your UI`;
+      }
+      break;
+  }
+  
+  // Add context about what was done
+  if (result.intent.fixScope?.errorFile) {
+    message += ` (error in ${result.intent.fixScope.errorFile})`;
+  }
+  
+  return {
+    intent,
+    message,
+    filesCreated,
+    filesUpdated,
+    fileCount: files.length,
+  };
+}

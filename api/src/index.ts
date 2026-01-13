@@ -6,6 +6,7 @@ import { logger } from 'hono/logger';
 import { prettyJSON } from 'hono/pretty-json';
 import { projects, dataSources, generations, deployments, preview, chat } from './routes';
 import { initializePreviewSystem } from './services/preview/docker-preview';
+import { logger as log, initializeLogging } from './lib/logger';
 
 const app = new Hono();
 
@@ -24,7 +25,7 @@ app.use('*', cors({
   credentials: true,
   allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowHeaders: ['Content-Type', 'Authorization', 'Accept'],
-  exposeHeaders: ['Content-Type'],
+  exposeHeaders: ['Content-Type', 'Content-Disposition'],
 }));
 
 // Health check
@@ -50,7 +51,7 @@ app.route('/api/chat', chat);
 
 // Error handling
 app.onError((err, c) => {
-  console.error('Server error:', err);
+  log.error({ err, path: c.req.path }, 'Server error');
   return c.json({
     error: err.message || 'Internal server error',
   }, 500);
@@ -65,15 +66,26 @@ app.notFound((c) => {
 });
 
 // Start the server using Node.js
-serve({
-  fetch: app.fetch,
-  port: PORT,
-}, (info) => {
-  console.log(`🚀 v0 Clone API running on http://localhost:${info.port}`);
+async function start() {
+  // Initialize logging first
+  await initializeLogging();
   
-  // Initialize preview system (cleanup orphaned processes and directories)
-  initializePreviewSystem().catch(err => {
-    console.error('Failed to initialize preview system:', err);
+  serve({
+    fetch: app.fetch,
+    port: PORT,
+  }, (info) => {
+    log.info({ port: info.port }, '🚀 v0 Clone API running');
+    
+    // Initialize preview system (cleanup orphaned processes and directories)
+    initializePreviewSystem().catch(err => {
+      log.error({ err }, 'Failed to initialize preview system');
+    });
   });
+}
+
+start().catch(err => {
+  // Can't use pino here as it might not be initialized yet
+  process.stderr.write(`Failed to start server: ${err instanceof Error ? err.message : err}\n`);
+  process.exit(1);
 });
 

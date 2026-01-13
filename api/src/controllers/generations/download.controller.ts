@@ -10,15 +10,16 @@ import archiver from 'archiver';
 import fs from 'fs/promises';
 import path from 'path';
 import { generationRepository } from '../../services/generations';
+import { supabase } from '../../db/client';
+import { logger } from '../../lib/logger';
+
+const log = logger.child({ scope: 'download-controller' });
 
 // Files to exclude from the template when creating the zip
 const EXCLUDED_FILES = [
   'node_modules',
   '.next',
   'package-lock.json',
-  // Error reporting components are only for development preview
-  'components/error-boundary.tsx',
-  'components/error-reporter.tsx',
 ];
 
 // Files that should be excluded from generated code (they're in template)
@@ -52,8 +53,34 @@ export async function downloadGeneration(c: Context) {
       return c.json({ error: 'No generated files found' }, 400);
     }
 
-    const projectName = generation.generated_code.projectName || 'generated-app';
-    const filename = `${projectName}-v${generation.version}.zip`;
+    // Fetch the actual project name from the database
+    let projectName = 'generated-app';
+    if (generation.project_id) {
+      const { data: project } = await supabase
+        .from('projects')
+        .select('name')
+        .eq('id', generation.project_id)
+        .single();
+      
+      const projectData = project as { name?: string } | null;
+      if (projectData?.name) {
+        projectName = projectData.name;
+      }
+    }
+    
+    // Fallback to generated code project name if no project found
+    const generatedProjectName = (generation.generated_code as { projectName?: string })?.projectName;
+    if (projectName === 'generated-app' && generatedProjectName) {
+      projectName = generatedProjectName;
+    }
+    
+    // Sanitize project name for filename (replace spaces and special chars)
+    const safeProjectName = projectName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    
+    const filename = `${safeProjectName}-v${generation.version}.zip`;
 
     // Set response headers for file download
     c.header('Content-Type', 'application/zip');
@@ -67,7 +94,7 @@ export async function downloadGeneration(c: Context) {
 
       // Handle archive errors
       archive.on('error', (err) => {
-        console.error('Archive error:', err);
+        log.error({ err }, 'Archive error');
       });
 
       // Pipe archive data to the stream
@@ -78,10 +105,22 @@ export async function downloadGeneration(c: Context) {
       // Get template directory path
       const templateDir = path.join(process.cwd(), 'preview-template');
 
-      // Add template files (excluding node_modules and error components)
-      await addTemplateFiles(archive, templateDir, '');
+      // Build a set of generated file paths (normalized) to skip from template
+      const generatedFilePaths = new Set<string>();
+      for (const file of generation.generated_code.files) {
+        // Skip files that are template-only
+        if (TEMPLATE_ONLY_FILES.some(tf => file.path.endsWith(tf))) {
+          continue;
+        }
+        // Normalize path (remove leading ./ or /)
+        const normalizedPath = file.path.replace(/^\.?\//, '');
+        generatedFilePaths.add(normalizedPath);
+      }
 
-      // Add generated files (overwriting template files where applicable)
+      // Add template files (excluding files that will be overwritten by generated code)
+      await addTemplateFiles(archive, templateDir, '', generatedFilePaths);
+
+      // Add generated files
       for (const file of generation.generated_code.files) {
         // Skip files that are template-only
         if (TEMPLATE_ONLY_FILES.some(tf => file.path.endsWith(tf))) {
@@ -99,7 +138,7 @@ export async function downloadGeneration(c: Context) {
       const packageJson = JSON.parse(packageJsonContent);
       
       // Update package.json with project name and clean scripts
-      packageJson.name = projectName.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+      packageJson.name = safeProjectName;
       packageJson.version = `1.0.${generation.version}`;
       
       // Remove preview-specific scripts
@@ -117,7 +156,7 @@ export async function downloadGeneration(c: Context) {
     });
 
   } catch (error) {
-    console.error('Download error:', error);
+    log.error({ err: error }, 'Download error');
     return c.json({ 
       error: error instanceof Error ? error.message : 'Failed to create download' 
     }, 500);
@@ -126,11 +165,13 @@ export async function downloadGeneration(c: Context) {
 
 /**
  * Recursively add template files to the archive
+ * @param generatedFilePaths - Set of paths that will be overwritten by generated files (skip these)
  */
 async function addTemplateFiles(
   archive: archiver.Archiver, 
   dir: string, 
-  relativePath: string
+  relativePath: string,
+  generatedFilePaths: Set<string>
 ) {
   const entries = await fs.readdir(dir, { withFileTypes: true });
 
@@ -147,8 +188,13 @@ async function addTemplateFiles(
     }
 
     if (entry.isDirectory()) {
-      await addTemplateFiles(archive, fullPath, entryRelativePath);
+      await addTemplateFiles(archive, fullPath, entryRelativePath, generatedFilePaths);
     } else {
+      // Skip if this file will be overwritten by generated code
+      if (generatedFilePaths.has(entryRelativePath)) {
+        continue;
+      }
+      
       const content = await fs.readFile(fullPath);
       archive.append(content, { name: entryRelativePath });
     }

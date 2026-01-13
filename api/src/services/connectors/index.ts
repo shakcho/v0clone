@@ -1,4 +1,4 @@
-import type { DataSource, DataSourceSchema, RestConfig, GraphQLConfig } from '../../types';
+import type { DataSource, DataSourceSchema, RestConfig, GraphQLConfig, KognitosConfig } from '../../types';
 import { introspectRestApi, generateRestSchemaDescription } from './rest';
 import { introspectGraphQL, generateGraphQLSchemaDescription } from './graphql';
 import { 
@@ -8,6 +8,12 @@ import {
   getAvailableSchemas,
   getAvailableTables
 } from './postgresql';
+import {
+  introspectKognitos,
+  generateKognitosSchemaDescription,
+  validateKognitosConnection,
+  getAvailableAutomations
+} from './kognitos';
 import { 
   generateDataSourcePrompt,
   buildUnifiedDataContext,
@@ -34,6 +40,12 @@ export async function introspectDataSource(dataSource: DataSource): Promise<Data
         throw new Error('Invalid config type for PostgreSQL data source');
       }
       return introspectPostgreSQL(dataSource.config);
+
+    case 'kognitos':
+      if (dataSource.config.type !== 'kognitos') {
+        throw new Error('Invalid config type for Kognitos data source');
+      }
+      return introspectKognitos(dataSource.config);
 
     default:
       throw new Error(`Unsupported data source type: ${dataSource.type}`);
@@ -98,6 +110,13 @@ export function generateSchemaDescription(dataSource: DataSource): string {
       description += `│  You MUST use this endpoint for all GraphQL queries                │\n`;
       description += `└─────────────────────────────────────────────────────────────────────┘\n\n`;
     }
+  } else if (dataSource.type === 'kognitos') {
+    const config = dataSource.config as KognitosConfig;
+    description += `┌─────────────────────────────────────────────────────────────────────┐\n`;
+    description += `│  KOGNITOS AUTOMATION PLATFORM                                       │\n`;
+    description += `│  Organization: ${config.organizationId.padEnd(52)} │\n`;
+    description += `│  Workspace: ${config.workspaceId.padEnd(55)} │\n`;
+    description += `└─────────────────────────────────────────────────────────────────────┘\n\n`;
   }
 
   // Add the schema-specific description
@@ -112,6 +131,10 @@ export function generateSchemaDescription(dataSource: DataSource): string {
 
     case 'postgresql':
       description += generatePostgreSQLSchemaDescription(dataSource.schema);
+      break;
+
+    case 'kognitos':
+      description += generateKognitosSchemaDescription(dataSource.schema);
       break;
 
     default:
@@ -156,14 +179,19 @@ export {
   introspectRestApi,
   introspectGraphQL,
   introspectPostgreSQL,
+  introspectKognitos,
   // Legacy description generators (kept for compatibility)
   generateRestSchemaDescription,
   generateGraphQLSchemaDescription,
   generatePostgreSQLSchemaDescription,
+  generateKognitosSchemaDescription,
   // PostgreSQL utilities
   validatePostgreSQLConnection,
   getAvailableSchemas,
   getAvailableTables,
+  // Kognitos utilities
+  validateKognitosConnection,
+  getAvailableAutomations,
   // New unified schema builder (recommended)
   generateDataSourcePrompt,
   buildUnifiedDataContext,

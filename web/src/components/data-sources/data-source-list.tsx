@@ -3,7 +3,6 @@
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -12,44 +11,59 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
-import { dataSourcesApi, type DataSource } from '@/lib/api';
+import { dataSourcesApi, type DataSource, type KognitosAutomation } from '@/lib/api';
 import { useStore } from '@/lib/store';
+import {
+  createAutomationSelectionKey,
+  getSelectedAutomationIds,
+  parseSelectionKey,
+} from '@/lib/utils';
 import {
   Database,
   Globe,
   GitBranch,
-  MoreVertical,
+  MoreHorizontal,
   RefreshCw,
   Trash2,
-  CheckCircle,
+  CheckCircle2,
   AlertCircle,
-  Settings,
   Eye,
   Check,
+  Cpu,
+  ChevronDown,
+  ChevronRight,
+  Workflow,
+  Minus,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { DataSourceDetailDialog } from './data-source-detail-dialog';
 
-const typeIcons = {
+const typeIcons: Record<string, React.ComponentType<{ className?: string }>> = {
   postgresql: Database,
   rest: Globe,
   graphql: GitBranch,
+  kognitos: Cpu,
 };
 
-const typeLabels = {
+const typeLabels: Record<string, string> = {
   postgresql: 'PostgreSQL',
   rest: 'REST API',
   graphql: 'GraphQL',
+  kognitos: 'Kognitos',
+};
+
+const typeColors: Record<string, string> = {
+  postgresql: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
+  rest: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+  graphql: 'bg-pink-500/10 text-pink-600 dark:text-pink-400',
+  kognitos: 'bg-violet-500/10 text-violet-600 dark:text-violet-400',
 };
 
 interface DataSourceListProps {
   dataSources: DataSource[];
   isLoading?: boolean;
-  /** IDs of data sources selected for use in the project */
   selectedIds?: string[];
-  /** Called when selection changes */
   onSelectionChange?: (selectedIds: string[]) => void;
-  /** Whether selection mode is enabled */
   selectionMode?: boolean;
 }
 
@@ -64,6 +78,7 @@ export function DataSourceList({
   const [refreshingIds, setRefreshingIds] = useState<Set<string>>(new Set());
   const [selectedDataSource, setSelectedDataSource] = useState<DataSource | null>(null);
   const [detailDialogOpen, setDetailDialogOpen] = useState(false);
+  const [expandedKognitos, setExpandedKognitos] = useState<Set<string>>(new Set());
 
   const toggleSelection = (id: string) => {
     if (!onSelectionChange) return;
@@ -71,6 +86,48 @@ export function DataSourceList({
       ? selectedIds.filter(s => s !== id)
       : [...selectedIds, id];
     onSelectionChange(newSelection);
+  };
+
+  const toggleAutomationSelection = (dataSourceId: string, automationId: string) => {
+    if (!onSelectionChange) return;
+    const selectionKey = createAutomationSelectionKey(dataSourceId, automationId);
+    const newSelection = selectedIds.includes(selectionKey)
+      ? selectedIds.filter(s => s !== selectionKey)
+      : [...selectedIds, selectionKey];
+    onSelectionChange(newSelection);
+  };
+
+  const toggleAllAutomations = (ds: DataSource) => {
+    if (!onSelectionChange) return;
+    const automations = getKognitosAutomations(ds);
+    const allAutomationKeys = automations.map(a => createAutomationSelectionKey(ds.id, a.id));
+    const selectedAutomations = getSelectedAutomationIds(selectedIds, ds.id);
+    
+    if (selectedAutomations.length === automations.length) {
+      const newSelection = selectedIds.filter(s => {
+        const parsed = parseSelectionKey(s);
+        return parsed.dataSourceId !== ds.id;
+      });
+      onSelectionChange(newSelection);
+    } else {
+      const otherSelections = selectedIds.filter(s => {
+        const parsed = parseSelectionKey(s);
+        return parsed.dataSourceId !== ds.id;
+      });
+      onSelectionChange([...otherSelections, ...allAutomationKeys]);
+    }
+  };
+
+  const toggleExpanded = (id: string) => {
+    setExpandedKognitos(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
   };
 
   const handleRefresh = async (ds: DataSource) => {
@@ -111,13 +168,14 @@ export function DataSourceList({
   if (isLoading) {
     return (
       <div className="space-y-3">
-        {[1, 2].map((i) => (
-          <Card key={i}>
-            <CardHeader className="pb-3">
-              <Skeleton className="h-5 w-32" />
-              <Skeleton className="h-4 w-48" />
-            </CardHeader>
-          </Card>
+        {[1, 2, 3].map((i) => (
+          <div key={i} className="flex items-center gap-4 p-4 rounded-xl border bg-card">
+            <Skeleton className="h-10 w-10 rounded-lg" />
+            <div className="flex-1 space-y-2">
+              <Skeleton className="h-4 w-32" />
+              <Skeleton className="h-3 w-48" />
+            </div>
+          </div>
         ))}
       </div>
     );
@@ -125,112 +183,283 @@ export function DataSourceList({
 
   if (dataSources.length === 0) {
     return (
-      <Card className="border-dashed">
-        <CardContent className="flex flex-col items-center justify-center py-8 text-center">
-          <Database className="h-10 w-10 text-muted-foreground mb-3" />
-          <p className="text-sm text-muted-foreground">
-            No data sources connected yet.
-            <br />
-            Add a data source to start generating UI.
-          </p>
-        </CardContent>
-      </Card>
+      <div className="flex flex-col items-center justify-center py-12 text-center">
+        <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center mb-4">
+          <Database className="h-8 w-8 text-muted-foreground" />
+        </div>
+        <h3 className="font-medium text-base mb-1">No data sources yet</h3>
+        <p className="text-sm text-muted-foreground max-w-xs">
+          Connect a database, API, or automation platform to start building data-driven UIs.
+        </p>
+      </div>
     );
   }
 
   return (
     <>
-      <div className="space-y-3">
+      <div className="space-y-2 w-full">
         {dataSources.map((ds) => {
           const Icon = typeIcons[ds.type];
           const hasSchema = !!ds.schema;
           const isRefreshing = refreshingIds.has(ds.id);
           const isGlobal = !ds.projectId;
-          const isSelected = selectedIds.includes(ds.id);
+          const isKognitos = ds.type === 'kognitos';
+          const automations = isKognitos ? getKognitosAutomations(ds) : [];
+          const isExpanded = expandedKognitos.has(ds.id);
+          
+          const selectedAutomations = isKognitos 
+            ? getSelectedAutomationIds(selectedIds, ds.id)
+            : [];
+          const allAutomationsSelected = isKognitos && automations.length > 0 && selectedAutomations.length === automations.length;
+          const someAutomationsSelected = isKognitos && selectedAutomations.length > 0 && selectedAutomations.length < automations.length;
+          const isSelected = !isKognitos && selectedIds.includes(ds.id);
 
-          return (
-            <Card
-              key={ds.id}
-              className={`cursor-pointer hover:bg-accent/50 transition-colors ${
-                isSelected ? 'ring-2 ring-primary bg-primary/5' : ''
-              }`}
-              onClick={() => handleViewDetails(ds)}
-            >
-              <CardHeader className="pb-3">
-                <div className="flex items-start justify-between">
-                  <div className="flex items-center gap-3">
-                    {/* Selection checkbox - only in selection mode */}
-                    {selectionMode && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleSelection(ds.id);
-                        }}
-                        disabled={!hasSchema}
-                        className={`flex h-5 w-5 items-center justify-center rounded border-2 transition-colors ${
-                          isSelected
-                            ? 'bg-primary border-primary text-primary-foreground'
-                            : hasSchema
-                            ? 'border-muted-foreground/50 hover:border-primary'
-                            : 'border-muted-foreground/30 cursor-not-allowed'
-                        }`}
-                        title={!hasSchema ? 'Refresh schema first' : isSelected ? 'Deselect' : 'Select for project'}
-                      >
-                        {isSelected && <Check className="h-3 w-3" />}
-                      </button>
-                    )}
-                    <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-muted">
-                      <Icon className="h-4 w-4" />
+          // Kognitos with expandable automations
+          if (isKognitos && selectionMode && hasSchema && automations.length > 0) {
+            return (
+              <div key={ds.id} className="rounded-xl border bg-card overflow-hidden w-full">
+                {/* Header row */}
+                <div 
+                  className={`flex items-center gap-2 p-3 transition-colors ${
+                    allAutomationsSelected || someAutomationsSelected ? 'bg-primary/5' : ''
+                  }`}
+                >
+                  {/* Checkbox */}
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleAllAutomations(ds);
+                    }}
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border-2 transition-all ${
+                      allAutomationsSelected
+                        ? 'bg-primary border-primary text-primary-foreground'
+                        : someAutomationsSelected
+                        ? 'bg-primary/60 border-primary text-primary-foreground'
+                        : 'border-muted-foreground/40 hover:border-primary/60'
+                    }`}
+                  >
+                    {allAutomationsSelected && <Check className="h-3 w-3" />}
+                    {someAutomationsSelected && <Minus className="h-3 w-3" />}
+                  </button>
+
+                  {/* Icon */}
+                  <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${typeColors[ds.type]}`}>
+                    <Icon className="h-5 w-5" />
+                  </div>
+
+                  {/* Info */}
+                  <div className="flex-1 min-w-0 overflow-hidden">
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium truncate">{ds.name}</span>
+                      {isGlobal && (
+                        <Badge variant="outline" className="text-[10px] px-1.5 py-0 shrink-0">
+                          Global
+                        </Badge>
+                      )}
                     </div>
-                    <div>
-                      <CardTitle className="text-base flex items-center gap-2">
-                        {ds.name}
-                        {hasSchema ? (
-                          <CheckCircle className="h-4 w-4 text-green-500" />
-                        ) : (
-                          <AlertCircle className="h-4 w-4 text-yellow-500" />
-                        )}
-                        {isGlobal && (
-                          <Badge variant="outline" className="text-xs">
-                            Global
-                          </Badge>
-                        )}
-                        {isSelected && !selectionMode && (
-                          <Badge variant="default" className="text-xs">
-                            Selected
-                          </Badge>
-                        )}
-                      </CardTitle>
-                      <CardDescription className="text-xs">
-                        {typeLabels[ds.type]}
-                        {hasSchema && !!ds.schema?.parsed && (
-                          <span className="ml-2">{getSchemaStats(ds)}</span>
-                        )}
-                        {ds.description && (
-                          <span className="ml-2 text-muted-foreground">• {ds.description}</span>
-                        )}
-                      </CardDescription>
+                    <div className="flex items-center gap-2 mt-0.5">
+                      <span className="text-xs text-muted-foreground shrink-0">
+                        {automations.length} automation{automations.length !== 1 ? 's' : ''}
+                      </span>
+                      {selectedAutomations.length > 0 && (
+                        <Badge variant="secondary" className="text-[10px] px-1.5 py-0 bg-primary/10 text-primary shrink-0">
+                          {selectedAutomations.length} selected
+                        </Badge>
+                      )}
                     </div>
                   </div>
 
+                  {/* Expand button */}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 w-8 p-0"
+                    onClick={() => toggleExpanded(ds.id)}
+                  >
+                    {isExpanded ? (
+                      <ChevronDown className="h-4 w-4" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4" />
+                    )}
+                  </Button>
+
+                  {/* Actions */}
                   <DropdownMenu>
-                    <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-                      <Button variant="ghost" size="icon" className="h-8 w-8">
-                        <MoreVertical className="h-4 w-4" />
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
+                        <MoreHorizontal className="h-4 w-4" />
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
-                      <DropdownMenuItem onClick={(e) => { e.stopPropagation(); handleViewDetails(ds); }}>
+                      <DropdownMenuItem onClick={() => handleViewDetails(ds)}>
                         <Eye className="mr-2 h-4 w-4" />
                         View Details
                       </DropdownMenuItem>
-                      <DropdownMenuItem
-                        onClick={(e) => { e.stopPropagation(); handleRefresh(ds); }}
-                        disabled={isRefreshing}
-                      >
+                      <DropdownMenuItem onClick={() => handleRefresh(ds)} disabled={isRefreshing}>
                         <RefreshCw className={`mr-2 h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
-                        Refresh Schema
+                        Refresh
                       </DropdownMenuItem>
+                      {!selectionMode && (
+                        <>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem className="text-destructive" onClick={() => handleDelete(ds)}>
+                            <Trash2 className="mr-2 h-4 w-4" />
+                            Delete
+                          </DropdownMenuItem>
+                        </>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+
+                {/* Automation list */}
+                {isExpanded && (
+                  <div className="border-t bg-muted/30">
+                    {automations.map((automation, index) => {
+                      const automationKey = createAutomationSelectionKey(ds.id, automation.id);
+                      const isAutomationSelected = selectedIds.includes(automationKey);
+                      
+                      return (
+                        <div
+                          key={automation.id}
+                          className={`flex items-center gap-2 pl-6 pr-4 py-3 cursor-pointer transition-colors hover:bg-accent/50 ${
+                            isAutomationSelected ? 'bg-primary/5' : ''
+                          } ${index !== automations.length - 1 ? 'border-b border-border/40' : ''}`}
+                          onClick={() => toggleAutomationSelection(ds.id, automation.id)}
+                        >
+                          {/* Checkbox */}
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleAutomationSelection(ds.id, automation.id);
+                            }}
+                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border-2 transition-all ${
+                              isAutomationSelected
+                                ? 'bg-primary border-primary text-primary-foreground'
+                                : 'border-muted-foreground/40 hover:border-primary/60'
+                            }`}
+                          >
+                            {isAutomationSelected && <Check className="h-2.5 w-2.5" />}
+                          </button>
+
+                          {/* Automation icon */}
+                          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-violet-500/10">
+                            <Workflow className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
+                          </div>
+
+                          {/* Info - use flex-1 with min-w-0 and truncate */}
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-medium truncate">
+                              {automation.displayName || automation.id}
+                            </p>
+                            {automation.description && (
+                              <p className="text-xs text-muted-foreground truncate">
+                                {automation.description}
+                              </p>
+                            )}
+                          </div>
+
+                          {/* Status */}
+                          <Badge 
+                            variant="outline" 
+                            className={`text-[10px] px-1.5 py-0 shrink-0 ml-2 ${
+                              automation.status === 'active' 
+                                ? 'border-green-500/30 text-green-600 dark:text-green-400' 
+                                : 'border-muted-foreground/30'
+                            }`}
+                          >
+                            {automation.status}
+                          </Badge>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          }
+
+          // Regular data source card
+          return (
+            <div
+              key={ds.id}
+              className={`flex items-center gap-2 p-3 rounded-xl border bg-card cursor-pointer transition-all hover:bg-accent/50 w-full ${
+                isSelected ? 'ring-2 ring-primary bg-primary/5' : ''
+              }`}
+              onClick={() => selectionMode ? (isKognitos ? toggleExpanded(ds.id) : (hasSchema && toggleSelection(ds.id))) : handleViewDetails(ds)}
+            >
+              {/* Checkbox - only in selection mode for non-Kognitos */}
+              {selectionMode && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (isKognitos) {
+                      toggleExpanded(ds.id);
+                    } else if (hasSchema) {
+                      toggleSelection(ds.id);
+                    }
+                  }}
+                  disabled={!hasSchema && !isKognitos}
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border-2 transition-all ${
+                    isSelected
+                      ? 'bg-primary border-primary text-primary-foreground'
+                      : hasSchema || isKognitos
+                      ? 'border-muted-foreground/40 hover:border-primary/60'
+                      : 'border-muted-foreground/20 cursor-not-allowed'
+                  }`}
+                >
+                  {isSelected && <Check className="h-3 w-3" />}
+                  {isKognitos && !isSelected && <ChevronRight className="h-3 w-3 text-muted-foreground" />}
+                </button>
+              )}
+
+              {/* Icon */}
+              <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${typeColors[ds.type]}`}>
+                <Icon className="h-5 w-5" />
+              </div>
+
+              {/* Info */}
+              <div className="flex-1 min-w-0 overflow-hidden">
+                <div className="flex items-center gap-2">
+                  <p className="font-medium truncate">{ds.name}</p>
+                  {hasSchema ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 text-green-500 shrink-0" />
+                  ) : (
+                    <AlertCircle className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                  )}
+                  {isGlobal && (
+                    <Badge variant="outline" className="text-[10px] px-1.5 py-0 shrink-0">
+                      Global
+                    </Badge>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground mt-0.5 truncate">
+                  {typeLabels[ds.type]}
+                  {hasSchema && <span className="ml-1.5">{getSchemaStats(ds)}</span>}
+                </p>
+              </div>
+
+              {/* Actions */}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
+                  <Button variant="ghost" size="sm" className="h-8 w-8 p-0 shrink-0">
+                    <MoreHorizontal className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onClick={(e) => { e.stopPropagation(); handleViewDetails(ds); }}>
+                    <Eye className="mr-2 h-4 w-4" />
+                    View Details
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={(e) => { e.stopPropagation(); handleRefresh(ds); }}
+                    disabled={isRefreshing}
+                  >
+                    <RefreshCw className={`mr-2 h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+                    Refresh
+                  </DropdownMenuItem>
+                  {!selectionMode && (
+                    <>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
                         className="text-destructive"
@@ -239,30 +468,11 @@ export function DataSourceList({
                         <Trash2 className="mr-2 h-4 w-4" />
                         Delete
                       </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              </CardHeader>
-
-              {hasSchema && (
-                <CardContent className="pt-0">
-                  <div className="flex flex-wrap gap-1">
-                    {getSchemaItems(ds)
-                      .slice(0, 5)
-                      .map((item, i) => (
-                        <Badge key={i} variant="secondary" className="text-xs">
-                          {item}
-                        </Badge>
-                      ))}
-                    {getSchemaItems(ds).length > 5 && (
-                      <Badge variant="outline" className="text-xs">
-                        +{getSchemaItems(ds).length - 5} more
-                      </Badge>
-                    )}
-                  </div>
-                </CardContent>
-              )}
-            </Card>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           );
         })}
       </div>
@@ -286,40 +496,29 @@ export function DataSourceList({
 
 function getSchemaStats(ds: DataSource): string {
   const parsed = ds.schema?.parsed as
-    | { tables?: unknown[]; endpoints?: unknown[]; types?: unknown[] }
+    | { tables?: unknown[]; endpoints?: unknown[]; types?: unknown[]; kognitos?: { automations?: unknown[] } }
     | undefined;
   if (!parsed) return '';
 
   if (ds.type === 'postgresql' && parsed.tables) {
-    return `• ${parsed.tables.length} tables`;
+    return `• ${parsed.tables.length} table${(parsed.tables.length as number) !== 1 ? 's' : ''}`;
   }
   if (ds.type === 'rest' && parsed.endpoints) {
-    return `• ${parsed.endpoints.length} endpoints`;
+    return `• ${parsed.endpoints.length} endpoint${(parsed.endpoints.length as number) !== 1 ? 's' : ''}`;
   }
   if (ds.type === 'graphql' && parsed.types) {
-    return `• ${parsed.types.length} types`;
+    return `• ${parsed.types.length} type${(parsed.types.length as number) !== 1 ? 's' : ''}`;
+  }
+  if (ds.type === 'kognitos' && parsed.kognitos?.automations) {
+    return `• ${parsed.kognitos.automations.length} automation${(parsed.kognitos.automations.length as number) !== 1 ? 's' : ''}`;
   }
   return '';
 }
 
-function getSchemaItems(ds: DataSource): string[] {
+function getKognitosAutomations(ds: DataSource): KognitosAutomation[] {
+  if (ds.type !== 'kognitos') return [];
   const parsed = ds.schema?.parsed as
-    | {
-        tables?: Array<{ name: string }>;
-        endpoints?: Array<{ path: string; method: string }>;
-        types?: Array<{ name: string }>;
-      }
+    | { kognitos?: { automations?: KognitosAutomation[] } }
     | undefined;
-  if (!parsed) return [];
-
-  if (ds.type === 'postgresql' && parsed.tables) {
-    return parsed.tables.map((t) => t.name);
-  }
-  if (ds.type === 'rest' && parsed.endpoints) {
-    return parsed.endpoints.map((e) => `${e.method} ${e.path}`);
-  }
-  if (ds.type === 'graphql' && parsed.types) {
-    return parsed.types.map((t) => t.name);
-  }
-  return [];
+  return parsed?.kognitos?.automations || [];
 }

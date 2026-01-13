@@ -4,8 +4,8 @@
  * Multi-agent orchestration for intelligent code generation.
  * 
  * Structure:
- * - orchestrator.ts - Main coordination logic
- * - intent-agent.ts - Determines user intent (create/update/fix)
+ * - orchestrator/ - Main coordination logic [modular]
+ * - intent-agent/ - Determines user intent (create/update/fix) [modular]
  * - planning-agent.ts - Plans which files to create/update
  * - file-generation-agent.ts - Generates individual code files
  * - prompts/ - Prompt templates for each agent
@@ -25,9 +25,9 @@ export {
 } from './constants';
 
 // Agents
-export { intentAgent } from './intent-agent';
-export { runPlanningAgent, applyPlanningFallbacks } from './planning-agent';
-export { generateFile, generateFiles, getFileType } from './file-generation-agent';
+export { intentAgent } from './intent-agent/index';
+export { runPlanningAgent, applyPlanningFallbacks } from './planning-agent/index';
+export { generateFile, generateFiles, getFileType } from './file-generation-agent/index';
 
 // Agent Logger
 export {
@@ -44,4 +44,4 @@ export {
 export * from './prompts';
 
 // Orchestrator
-export { orchestrate, type OrchestratorOptions, type OrchestratorResult } from './orchestrator';
+export { orchestrate, type OrchestratorOptions, type OrchestratorResult } from './orchestrator/index';

@@ -5,8 +5,11 @@
  */
 
 import { supabase } from '../../db/client';
+import { logger } from '../../lib/logger';
 import type { GeneratedCode } from '../../types';
 import type { GenerationRow, ProjectRow, FormattedGeneration } from './types';
+
+const log = logger.child({ scope: 'generation-repository' });
 
 // ============================================================================
 // Read Operations
@@ -255,12 +258,12 @@ export async function addFileToGeneration(
       }
       
       // Success - log and return
-      console.log(`[Repository] Persisted file ${file.path} (${files.length} total files)`);
+      log.debug({ path: file.path, totalFiles: files.length }, 'Persisted file');
       return;
       
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
-      console.warn(`[Repository] Retry ${attempt + 1}/${maxRetries} for ${file.path}: ${lastError.message}`);
+      log.warn({ attempt: attempt + 1, maxRetries, path: file.path, error: lastError.message }, 'Retrying file persistence');
       
       // Wait a bit before retrying (exponential backoff)
       if (attempt < maxRetries - 1) {

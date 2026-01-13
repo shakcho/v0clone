@@ -1,0 +1,327 @@
+---
+description: Guidelines for writing modular code, which is easy to read and debug/test.
+globs:
+  - "src/**/*.{ts,tsx}"
+alwaysApply: true
+---
+
+# Cursor Rules for v0 Project
+
+## 1. Code Modularity - Single Responsibility Principle
+
+### File Organization
+
+- **One concept per file**: Each file should have ONE primary responsibility
+- **Maximum file length**: Aim for < 200 lines per file. If longer, split into modules
+- **Extract helpers**: Move utility functions to dedicated helper files
+- **Group by feature, not type**: Organize code by feature/domain, not just by "types", "utils", etc.
+
+### Example Structure
+
+```
+services/agents/
+├── orchestrator/
+│   ├── index.ts              # Main export, thin orchestrator
+│   ├── preflight-handler.ts  # Preflight logic
+│   ├── retry-detector.ts     # Retry detection logic
+│   ├── data-source-utils.ts  # Data source categorization
+│   └── types.ts              # Types specific to orchestrator
+├── intent-agent/
+│   ├── index.ts              # Main agent export
+│   ├── context-builders/
+│   │   ├── code-summary.ts
+│   │   ├── chat-summary.ts
+│   │   └── data-source-summary.ts
+│   ├── classifiers/
+│   │   ├── intent-classifier.ts
+│   │   └── fallback-classifier.ts
+│   └── types.ts
+```
+
+## 2. Eliminate Deep Nesting and Long Conditionals
+
+### Avoid
+
+```typescript
+// BAD: Deep nesting, hard to read
+if (condition1) {
+  if (condition2) {
+    if (condition3) {
+      // do something
+    }
+  }
+}
+
+// BAD: Long switch statements
+switch (type) {
+  case "rest":
+    // 20 lines of code
+    break;
+  case "kognitos":
+    // 20 lines of code
+    break;
+  // ...
+}
+```
+
+### Prefer
+
+```typescript
+// GOOD: Early returns
+if (!condition1) return;
+if (!condition2) return;
+if (!condition3) return;
+// do something
+
+// GOOD: Strategy pattern / handler map
+const handlers: Record<DataSourceType, DataSourceHandler> = {
+  rest: new RestHandler(),
+  kognitos: new KognitosHandler(),
+  postgresql: new PostgreSQLHandler(),
+  graphql: new GraphQLHandler(),
+};
+
+const handler = handlers[dataSource.type];
+return handler.process(dataSource);
+
+// GOOD: Extract switch cases to functions
+function processDataSource(ds: DataSource): string {
+  const processors: Record<string, () => string> = {
+    rest: () => processRestDataSource(ds),
+    kognitos: () => processKognitosDataSource(ds),
+    postgresql: () => processPostgreSQLDataSource(ds),
+    graphql: () => processGraphQLDataSource(ds),
+  };
+
+  return processors[ds.type]?.() ?? processUnknownDataSource(ds);
+}
+```
+
+## 3. Function Design
+
+### Keep Functions Small
+
+- **Maximum 20-30 lines** per function
+- **One level of abstraction** per function
+- **Descriptive names** that explain what, not how
+
+### Extract Complex Logic
+
+```typescript
+// BAD: Giant function doing everything
+async function orchestrate(options) {
+  // 200 lines of mixed concerns
+}
+
+// GOOD: Compose from small, focused functions
+async function orchestrate(
+  options: OrchestratorOptions
+): Promise<OrchestratorResult> {
+  const context = buildContext(options);
+  const intent = await classifyIntent(context);
+
+  if (needsClarification(intent)) {
+    return handleClarification(intent);
+  }
+
+  const dataSources = await prepareDataSources(context, intent);
+  const plan = await createPlan(context, intent, dataSources);
+  const files = await generateFiles(context, plan);
+
+  return buildResult(intent, files);
+}
+```
+
+## 4. Testability Patterns
+
+### Dependency Injection
+
+```typescript
+// BAD: Hard-coded dependencies
+function processData() {
+  const result = someExternalService.call();
+  return transform(result);
+}
+
+// GOOD: Inject dependencies
+function processData(
+  service: ExternalService = defaultExternalService
+): Result {
+  const result = service.call();
+  return transform(result);
+}
+```
+
+### Pure Functions Where Possible
+
+```typescript
+// BAD: Function with side effects mixed with logic
+function calculateAndSave(data: Data) {
+  const result = complexCalculation(data);
+  database.save(result);
+  logger.log("Saved");
+  return result;
+}
+
+// GOOD: Separate pure logic from side effects
+function calculate(data: Data): Result {
+  return complexCalculation(data); // Pure, easily testable
+}
+
+async function saveResult(result: Result): Promise<void> {
+  await database.save(result);
+  logger.log("Saved");
+}
+```
+
+### Export Internal Functions for Testing
+
+```typescript
+// file: data-source-summary.ts
+
+// Main export
+export function buildDataSourcesSummary(dataSources: DataSource[]): string {
+  return dataSources.map(summarizeDataSource).join('\n\n');
+}
+
+// Also export individual summarizers for testing
+export function summarizeRestDataSource(ds: DataSource): string { ... }
+export function summarizeKognitosDataSource(ds: DataSource): string { ... }
+export function summarizePostgreSQLDataSource(ds: DataSource): string { ... }
+```
+
+## 5. Type-Driven Development
+
+### Define Clear Interfaces
+
+```typescript
+// Define interfaces for each handler/processor
+interface DataSourceSummarizer {
+  canHandle(ds: DataSource): boolean;
+  summarize(ds: DataSource): string;
+}
+
+// Implement for each type
+const restSummarizer: DataSourceSummarizer = {
+  canHandle: (ds) => ds.type === 'rest',
+  summarize: (ds) => { ... }
+};
+```
+
+### Use Discriminated Unions
+
+```typescript
+// Clear type discrimination
+type ProcessingResult =
+  | { status: "success"; data: GeneratedCode }
+  | { status: "interrupt"; questions: Question[] }
+  | { status: "error"; message: string };
+
+// Then handle each case explicitly
+function handleResult(result: ProcessingResult) {
+  switch (result.status) {
+    case "success":
+      return saveCode(result.data);
+    case "interrupt":
+      return askQuestions(result.questions);
+    case "error":
+      return showError(result.message);
+  }
+}
+```
+
+## 6. Naming Conventions
+
+### Files
+
+- Use kebab-case: `data-source-summary.ts`
+- Name files after their primary export: `intent-classifier.ts` exports `classifyIntent`
+- Use `index.ts` only for barrel exports, not logic
+
+### Functions
+
+- Use verbs: `buildSummary`, `classifyIntent`, `detectRetry`
+- Be specific: `buildKognitosDataSourceSummary` not `build`
+- Async functions: consider `fetch*`, `load*`, `process*` prefixes
+
+### Types
+
+- Use PascalCase: `DataSourceSummarizer`, `IntentClassification`
+- Suffix with purpose: `*Handler`, `*Builder`, `*Classifier`, `*Options`, `*Result`
+
+## 7. Error Handling
+
+### Prefer Result Types Over Exceptions for Expected Failures
+
+```typescript
+// Return discriminated union instead of throwing
+type ClassificationResult =
+  | { success: true; intent: IntentClassification }
+  | { success: false; fallback: IntentClassification; reason: string };
+
+function classifyIntent(prompt: string): ClassificationResult {
+  try {
+    const result = await llm.classify(prompt);
+    return { success: true, intent: result };
+  } catch (error) {
+    return {
+      success: false,
+      fallback: createDefaultIntent(),
+      reason: error.message,
+    };
+  }
+}
+```
+
+## 8. Code Review Checklist
+
+Before committing, verify:
+
+- [ ] No file exceeds 200 lines
+- [ ] No function exceeds 30 lines
+- [ ] No switch/if-else with more than 5 branches inline
+- [ ] Complex conditionals are extracted to named functions
+- [ ] Each module has a clear, single responsibility
+- [ ] Business logic is separated from I/O
+- [ ] New code includes type definitions
+- [ ] Handlers use strategy pattern or handler maps instead of switches
+
+## 9. Refactoring Triggers
+
+Refactor immediately when you see:
+
+- A function doing "A and B and C" → Split into 3 functions
+- Same pattern repeated 3+ times → Extract to shared utility
+- Switch with > 3 cases of substantial logic → Use handler map
+- Nested callbacks or promises → Use async/await with early returns
+- File growing past 150 lines → Plan to split on next change
+
+## 10. Project-Specific Patterns
+
+### Agent Pattern
+
+Each agent should follow this structure:
+
+```
+agent-name/
+├── index.ts           # Exports the agent
+├── executor.ts        # Main execute() logic
+├── prompt-builder.ts  # Builds prompts for LLM
+├── response-parser.ts # Parses LLM responses
+├── fallback.ts        # Fallback/heuristic logic
+└── types.ts           # Agent-specific types
+```
+
+### Data Source Handlers
+
+```
+data-sources/
+├── handlers/
+│   ├── base-handler.ts     # Abstract base class
+│   ├── rest-handler.ts
+│   ├── kognitos-handler.ts
+│   ├── postgresql-handler.ts
+│   └── graphql-handler.ts
+├── registry.ts             # Handler registry/factory
+└── index.ts               # Exports
+```

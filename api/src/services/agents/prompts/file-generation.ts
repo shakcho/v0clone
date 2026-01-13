@@ -112,16 +112,34 @@ import { Search, Filter, X, Plus, ChevronRight, Loader2, Star, Heart, ArrowRight
 ### Charts - ALWAYS use recharts (pre-installed):
 import { BarChart, Bar, LineChart, Line, PieChart, Pie, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell } from "recharts"
 
+// Chart colors from theme (use CSS variables):
+const CHART_COLORS = [
+  'oklch(0.488 0.243 264.376)', // chart-1 - purple
+  'oklch(0.696 0.17 162.48)',   // chart-2 - teal
+  'oklch(0.769 0.188 70.08)',   // chart-3 - amber
+  'oklch(0.627 0.265 303.9)',   // chart-4 - pink
+  'oklch(0.645 0.246 16.439)',  // chart-5 - red
+]
+
 // Always wrap charts in ResponsiveContainer:
 <ResponsiveContainer width="100%" height={300}>
   <BarChart data={data}>
-    <CartesianGrid strokeDasharray="3 3" />
-    <XAxis dataKey="name" />
-    <YAxis />
-    <Tooltip />
-    <Bar dataKey="value" fill="#8884d8" />
+    <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
+    <XAxis dataKey="name" className="text-muted-foreground" />
+    <YAxis className="text-muted-foreground" />
+    <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', border: '1px solid hsl(var(--border))' }} />
+    <Bar dataKey="value" fill={CHART_COLORS[0]} />
   </BarChart>
 </ResponsiveContainer>
+
+// For pie/bar charts with multiple segments, use Cell with CHART_COLORS:
+<PieChart>
+  <Pie data={data} dataKey="value" cx="50%" cy="50%" outerRadius={80}>
+    {data.map((entry, index) => (
+      <Cell key={index} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+    ))}
+  </Pie>
+</PieChart>
 
 ### Dates - use date-fns (pre-installed):
 import { format, formatDistance, parseISO, subDays, addDays } from "date-fns"
@@ -145,8 +163,94 @@ const { getRootProps, getInputProps, isDragActive } = useDropzone({
   accept: { 'image/*': ['.png', '.jpg', '.jpeg'] }
 })
 
+### Animations - use framer-motion (pre-installed):
+import { motion, AnimatePresence } from "framer-motion"
+
+// Animate elements on mount:
+<motion.div
+  initial={{ opacity: 0, y: 20 }}
+  animate={{ opacity: 1, y: 0 }}
+  transition={{ duration: 0.3 }}
+>
+  Content here
+</motion.div>
+
+// Staggered list animations:
+<motion.ul>
+  {items.map((item, index) => (
+    <motion.li
+      key={item.id}
+      initial={{ opacity: 0, x: -20 }}
+      animate={{ opacity: 1, x: 0 }}
+      transition={{ delay: index * 0.1 }}
+    >
+      {item.name}
+    </motion.li>
+  ))}
+</motion.ul>
+
+// Animate on hover/tap:
+<motion.button
+  whileHover={{ scale: 1.05 }}
+  whileTap={{ scale: 0.95 }}
+>
+  Click me
+</motion.button>
+
+// Exit animations with AnimatePresence:
+<AnimatePresence>
+  {isVisible && (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+    >
+      Modal content
+    </motion.div>
+  )}
+</AnimatePresence>
+
 ### Utility - Import cn for class merging:
 import { cn } from "@/lib/utils"
+
+### Theme Colors - Use these Tailwind classes for semantic styling:
+// Primary colors (lime/yellow brand):
+bg-primary text-primary-foreground     // Main brand actions
+bg-secondary text-secondary-foreground // Secondary elements
+bg-muted text-muted-foreground         // Subtle backgrounds
+
+// Semantic colors:
+bg-success text-success-foreground     // Success states (green)
+bg-warning text-warning-foreground     // Warning states (amber)  
+bg-destructive text-destructive-foreground // Error/danger states (red)
+bg-informative text-informative-foreground // Info states (blue)
+text-link                               // Link text (blue)
+
+// Card/Surface colors:
+bg-card text-card-foreground           // Cards, panels
+bg-popover text-popover-foreground     // Dropdowns, popovers
+bg-background text-foreground          // Page background
+
+// Sidebar (for dashboard layouts):
+bg-sidebar text-sidebar-foreground
+bg-sidebar-accent text-sidebar-accent-foreground
+
+// Border and input:
+border-border                          // Standard borders
+border-input                           // Input field borders
+ring-ring                              // Focus rings
+
+// Alternate colors for data visualization (use with charts, badges, tags):
+bg-alternate-1 through bg-alternate-9  // 9 distinct colors for categories
+
+// Typography utility classes:
+.heading-xl  // 48px, semibold - Page titles
+.heading-lg  // 36px, medium - Section headers  
+.heading-md  // 30px, medium - Subsection headers
+.heading-sm  // 24px, medium - Card headers
+
+// Animation utility (from tw-animate-css):
+.animate-scale-pulse  // Pulsing scale animation
 `;
 }
 
@@ -167,7 +271,7 @@ function getCriticalRulesSection(): string {
    ❌ WRONG: import axios from "axios"; axios.get(url)
    ✅ CORRECT: const response = await fetch(url); const data = await response.json();
 7. NEVER generate package.json - the project has all dependencies pre-installed in the template
-   The template includes: React 19, Next.js 16, shadcn/ui, recharts, date-fns, lucide-react, etc.
+   The template includes: React 19, Next.js 16, Tailwind CSS v4, shadcn/ui, recharts, date-fns, lucide-react, framer-motion, etc.
 8. NEVER use sonner for toasts - use shadcn's built-in toast:
    ❌ WRONG: import { toast } from "sonner"
    ✅ CORRECT: import { useToast } from "@/hooks/use-toast"
@@ -178,6 +282,28 @@ function getCriticalRulesSection(): string {
    - Add empty states ("No items found" message)
    - Add error states (Alert with error message)
    - Use optional chaining: item?.property?.nested
+10. NEVER regenerate app/layout.tsx - it already exists with correct CSS imports and error handling!
+    If you must update layout.tsx, use the CORRECT CSS import:
+    ❌ WRONG: import "@/styles/globals.css"
+    ✅ CORRECT: import "./globals.css"
+    The globals.css file is located at app/globals.css (same directory as layout.tsx)
+
+## IMPORT PATH MATCHING (CRITICAL!)
+Your import paths MUST EXACTLY match the file paths in the project:
+- If file is: components/InvoiceTable.tsx → import from "@/components/InvoiceTable"
+- If file is: components/invoice-table.tsx → import from "@/components/invoice-table"
+- If file is: lib/kognitos-client.ts → import from "@/lib/kognitos-client"
+
+BEFORE writing an import:
+1. Check the CURRENT PROJECT STRUCTURE section to see what files exist
+2. Use the EXACT file name as it appears (case-sensitive!)
+3. If unsure, use the list_files or read_file tools to verify
+
+❌ WRONG: Guessing import path without checking
+   import { Component } from "@/components/my-component"  // when file is actually MyComponent.tsx
+   
+✅ CORRECT: Match the exact file name
+   import { Component } from "@/components/MyComponent"   // matches MyComponent.tsx
 `;
 }
 
@@ -189,7 +315,9 @@ function getGuidelinesSection(): string {
 ## Guidelines
 - Use TypeScript with proper types
 - Use React functional components with hooks
-- Use Tailwind CSS for styling
+- Use Tailwind CSS v4 for styling (uses CSS-based config, not tailwind.config.js)
+- The app defaults to dark mode (className="dark" on html element)
+- Use semantic color classes: bg-primary, bg-success, bg-warning, bg-destructive, etc.
 - Include proper error handling
 - Add helpful comments for complex logic
 - Make the UI beautiful and responsive
@@ -254,13 +382,29 @@ if (error) {
  */
 function getOutputFormatSection(): string {
   return `
-## Output Format - CRITICAL
-- Return ONLY raw code that would go in the file
-- Do NOT include any explanation, description, or commentary
-- Do NOT wrap code in markdown code blocks (\`\`\`)
-- Do NOT start with phrases like "Here's", "I'll", "This file", etc.
-- The very first character of your response should be the first character of the code (e.g., "import", "//", "'use client'")
-- Your response will be written directly to a file, so only valid code is allowed
+## OUTPUT FORMAT - ABSOLUTELY CRITICAL
+
+⚠️ YOUR RESPONSE MUST BE PURE CODE ONLY ⚠️
+
+RULES:
+1. Output ONLY the raw code that goes in the file - nothing else
+2. NO explanations, NO commentary, NO descriptions
+3. NO markdown code blocks (\`\`\`) - just raw code
+4. NO phrases like "Here's", "I'll", "Let me", "First", "Now I'll"
+5. The FIRST character must be code: 'use client', import, //, /*, export, const, etc.
+6. Your response is written DIRECTLY to a .tsx file - invalid syntax = broken app
+
+WRONG ❌:
+"I'll help you generate the file. Here's the code:"
+"Let me read the file first and then generate..."
+
+CORRECT ✅:
+'use client'
+
+import { Button } from "@/components/ui/button"
+...
+
+If you use tools first, your FINAL response after tool use must still be PURE CODE ONLY.
 `;
 }
 
@@ -271,18 +415,113 @@ export function buildFileGenerationUserMessage(
   userPrompt: string,
   filePath: string,
   allPlannedFiles: FilePlan[],
-  previousFiles: Array<{ path: string; content: string }>
+  previousFiles: Array<{ path: string; content: string }>,
+  existingFiles?: Array<{ path: string; content: string }>
 ): string {
+  const otherPlannedFiles = allPlannedFiles.filter(f => f.path !== filePath);
+  const existingFilesList = existingFiles?.map(f => f.path) ?? [];
+  
   return `## User Request
 "${userPrompt}"
 
-## Other Files in Project
-${allPlannedFiles.filter(f => f.path !== filePath).map(f => `- ${f.path}`).join('\n')}
+## CURRENT PROJECT STRUCTURE
+These files already exist in the project. Use their EXACT import paths when importing them:
+${existingFilesList.length > 0 ? existingFilesList.map(p => `- ${p}`).join('\n') : 'No existing files'}
 
-## Already Generated Files
-${previousFiles.map(f => `### ${f.path}\n${f.content}`).join('\n\n') || 'None yet'}
+## IMPORTANT: Import Path Rules
+When importing from existing files, you MUST use the correct path format:
+1. For files in \`components/\`, use: \`@/components/ComponentName\` (match exact filename case)
+2. For files in \`lib/\`, use: \`@/lib/filename\`
+3. For files in \`hooks/\`, use: \`@/hooks/hook-name\`
+4. ALWAYS match the exact filename - if file is \`InvoiceTable.tsx\`, import is \`@/components/InvoiceTable\`
+5. NEVER use paths that don't exist in the project structure above
 
-Generate the complete content for: ${filePath}`;
+## Files Being Generated in This Session
+${otherPlannedFiles.map(f => `- ${f.path} (${f.operation}): ${f.reason}`).join('\n') || 'Only this file'}
+
+## Already Generated Files (Full Content)
+Use these as reference for imports, types, and patterns:
+${previousFiles.length > 0 ? previousFiles.map(f => `### ${f.path}\n\`\`\`typescript\n${f.content}\n\`\`\``).join('\n\n') : 'None yet - you are generating the first file'}
+
+## Existing File Contents (High Priority Files)
+${buildExistingFilesContext(existingFiles, filePath)}
+
+## TOOLS AVAILABLE
+If you need more context about the project, use the available tools:
+- **grep_files**: Search for patterns like import statements, function definitions, or component usages
+- **read_file**: Read the full content of any file you need to understand
+- **list_files**: List files in a specific directory
+
+Generate the complete content for: ${filePath}
+
+Remember: Your imports MUST match the exact file paths shown in the project structure above. If a component is at \`components/MyComponent.tsx\`, the import is \`@/components/MyComponent\`, NOT \`@/components/my-component\`.`;
+}
+
+/**
+ * Build context for existing files, prioritizing relevant ones
+ */
+function buildExistingFilesContext(
+  existingFiles: Array<{ path: string; content: string }> | undefined,
+  currentFilePath: string
+): string {
+  if (!existingFiles || existingFiles.length === 0) {
+    return 'No existing files in project';
+  }
+
+  // Prioritize files that are likely to be imported or related
+  const prioritized: Array<{ path: string; content: string; priority: number }> = existingFiles.map(f => {
+    let priority = 0;
+    
+    // Same directory = high priority
+    const currentDir = currentFilePath.split('/').slice(0, -1).join('/');
+    const fileDir = f.path.split('/').slice(0, -1).join('/');
+    if (currentDir === fileDir) priority += 10;
+    
+    // Lib files are often imported
+    if (f.path.includes('/lib/')) priority += 5;
+    
+    // Type definition files
+    if (f.path.includes('/types/') || f.path.includes('.d.ts')) priority += 3;
+    
+    // Hooks
+    if (f.path.includes('/hooks/')) priority += 3;
+    
+    // Components (when generating a page)
+    if (currentFilePath.includes('/app/') && f.path.includes('/components/')) priority += 5;
+    
+    return { ...f, priority };
+  });
+
+  // Sort by priority and limit to avoid token explosion
+  const sorted = prioritized.sort((a, b) => b.priority - a.priority);
+  
+  // Include high-priority files with full content, others just show path
+  // Keep this small since agent can use tools to read more files if needed
+  const MAX_FULL_FILES = 5;
+  const MAX_CONTENT_LENGTH = 20000; // Total content budget - agent can use tools for more
+  
+  let totalContent = 0;
+  const fullFiles: string[] = [];
+  const truncatedFiles: string[] = [];
+  
+  for (const file of sorted) {
+    if (fullFiles.length < MAX_FULL_FILES && totalContent + file.content.length < MAX_CONTENT_LENGTH) {
+      fullFiles.push(`### ${file.path}\n\`\`\`typescript\n${file.content}\n\`\`\``);
+      totalContent += file.content.length;
+    } else {
+      truncatedFiles.push(`- ${file.path} (${file.content.length} chars)`);
+    }
+  }
+  
+  let result = '';
+  if (fullFiles.length > 0) {
+    result += fullFiles.join('\n\n');
+  }
+  if (truncatedFiles.length > 0) {
+    result += `\n\n### Other existing files (not shown in full):\n${truncatedFiles.join('\n')}`;
+  }
+  
+  return result || 'No existing files';
 }
 
 /**
@@ -292,9 +531,17 @@ export function cleanGeneratedCode(rawResponse: string): string {
   let content = rawResponse.trim();
   
   // Check if response contains a code block (AI might add explanation before it)
-  const codeBlockMatch = content.match(/```(?:typescript|tsx|ts|javascript|jsx|js|json|css)?\n([\s\S]*?)```/);
-  if (codeBlockMatch) {
-    return codeBlockMatch[1].trim();
+  // Try to find the LAST code block which usually contains the final code
+  const allCodeBlocks = [...content.matchAll(/```(?:typescript|tsx|ts|javascript|jsx|js|json|css)?\n([\s\S]*?)```/g)];
+  if (allCodeBlocks.length > 0) {
+    // Return the largest code block (usually the complete file)
+    let largestBlock = allCodeBlocks[0][1];
+    for (const block of allCodeBlocks) {
+      if (block[1].length > largestBlock.length) {
+        largestBlock = block[1];
+      }
+    }
+    return largestBlock.trim();
   }
   
   // Handle case where it starts with ``` without language tag
@@ -308,10 +555,35 @@ export function cleanGeneratedCode(rawResponse: string): string {
   }
   
   // If content has conversational prefix, try to find where code starts
-  if (content.match(/^(I'll|Here's|Let me|This|The following)/i)) {
-    const codeStart = content.match(/\n(import |export |const |function |interface |type |class |\/\/ |\/\*)/);
-    if (codeStart && codeStart.index !== undefined) {
-      return content.slice(codeStart.index + 1);
+  // This handles cases like "I'll help you generate..." followed by actual code
+  if (content.match(/^(I'll|I will|Here's|Let me|This|The following|Now I|First,)/i)) {
+    // Look for common code patterns
+    const codePatterns = [
+      /\n('use client')/,
+      /\n("use client")/,
+      /\n(import )/,
+      /\n(export )/,
+      /\n(const )/,
+      /\n(function )/,
+      /\n(interface )/,
+      /\n(type )/,
+      /\n(class )/,
+      /\n(\/\/ )/,
+      /\n(\/\*)/,
+    ];
+    
+    let earliestMatch: { index: number; match: string } | null = null;
+    for (const pattern of codePatterns) {
+      const match = content.match(pattern);
+      if (match && match.index !== undefined) {
+        if (!earliestMatch || match.index < earliestMatch.index) {
+          earliestMatch = { index: match.index, match: match[1] };
+        }
+      }
+    }
+    
+    if (earliestMatch) {
+      return content.slice(earliestMatch.index + 1);
     }
   }
   

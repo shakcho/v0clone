@@ -2,8 +2,10 @@ import { Pool, PoolClient } from 'pg';
 
 const connectionString = process.env.DATABASE_URL;
 
+// Note: We can't use pino here because it may not be initialized yet during module loading
+// and this is a bootstrap warning that happens before the server starts
 if (!connectionString) {
-  console.warn('Warning: DATABASE_URL not set. Database operations will fail.');
+  process.stderr.write('Warning: DATABASE_URL not set. Database operations will fail.\n');
 }
 
 // Create a connection pool for better performance

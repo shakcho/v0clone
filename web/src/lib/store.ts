@@ -119,11 +119,12 @@ interface AppState {
   addDeployment: (deployment: Deployment) => void;
   updateDeployment: (deployment: Deployment) => void;
 
-  // Chat messages
-  chatMessages: ChatMessage[];
-  setChatMessages: (messages: ChatMessage[]) => void;
-  addChatMessage: (message: ChatMessage) => void;
-  updateChatMessage: (id: string, updates: Partial<ChatMessage>) => void;
+  // Chat messages - organized by projectId
+  chatMessagesByProject: Record<string, ChatMessage[]>;
+  setChatMessages: (projectId: string, messages: ChatMessage[]) => void;
+  addChatMessage: (projectId: string, message: ChatMessage) => void;
+  updateChatMessage: (projectId: string, id: string, updates: Partial<ChatMessage>) => void;
+  clearProjectMessages: (projectId: string) => void;
 
   // UI State
   selectedFile: string | null;
@@ -217,27 +218,46 @@ export const useStore = create<AppState>((set) => ({
       ),
     })),
 
-  // Chat messages
-  chatMessages: [],
-  setChatMessages: (messages) => {
-    console.log('[Store] setChatMessages:', messages.length, 'messages');
-    set({ chatMessages: messages });
+  // Chat messages - organized by projectId
+  chatMessagesByProject: {},
+  setChatMessages: (projectId, messages) => {
+    set((state) => ({
+      chatMessagesByProject: {
+        ...state.chatMessagesByProject,
+        [projectId]: messages,
+      },
+    }));
   },
-  addChatMessage: (message) => {
-    console.log('[Store] addChatMessage:', message.id, message.role, 'content:', message.content?.slice(0, 50) || '(empty)');
+  addChatMessage: (projectId, message) => {
     set((state) => {
-      const newMessages = [...state.chatMessages, message];
-      console.log('[Store] Total messages after add:', newMessages.length);
-      return { chatMessages: newMessages };
+      const currentMessages = state.chatMessagesByProject[projectId] || [];
+      return {
+        chatMessagesByProject: {
+          ...state.chatMessagesByProject,
+          [projectId]: [...currentMessages, message],
+        },
+      };
     });
   },
-  updateChatMessage: (id, updates) => {
-    console.log('[Store] updateChatMessage:', id, updates);
-    set((state) => ({
-      chatMessages: state.chatMessages.map((m) =>
-        m.id === id ? { ...m, ...updates } : m
-      ),
-    }));
+  updateChatMessage: (projectId, id, updates) => {
+    set((state) => {
+      const currentMessages = state.chatMessagesByProject[projectId] || [];
+      return {
+        chatMessagesByProject: {
+          ...state.chatMessagesByProject,
+          [projectId]: currentMessages.map((m) =>
+            m.id === id ? { ...m, ...updates } : m
+          ),
+        },
+      };
+    });
+  },
+  clearProjectMessages: (projectId) => {
+    set((state) => {
+      const newMessages = { ...state.chatMessagesByProject };
+      delete newMessages[projectId];
+      return { chatMessagesByProject: newMessages };
+    });
   },
 
   // UI State
@@ -322,6 +342,7 @@ export const useStore = create<AppState>((set) => ({
   setSuggestedInput: (input) => set({ suggestedInput: input }),
 
   // Reset all project-specific state (call when switching projects)
+  // Note: chatMessagesByProject is NOT cleared - messages persist per project
   resetProjectState: () =>
     set({
       // Clear project data
@@ -330,7 +351,6 @@ export const useStore = create<AppState>((set) => ({
       generations: [],
       currentGeneration: null,
       deployments: [],
-      chatMessages: [],
       
       // Clear UI state
       selectedFile: null,

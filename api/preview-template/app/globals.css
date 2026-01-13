@@ -1,60 +1,251 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+/* Google Fonts - must come first */
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600;1,700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
 
-@layer base {
-  :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 222.2 84% 4.9%;
-    --radius: 0.5rem;
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+/* Define dark variant as a custom variant with .dark class */
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: Inter, PP Neue Montreal, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: IBM Plex Mono, monospace;
+  --font-serif: ui-serif, Georgia, serif;
+  --tracking-normal: 0.01em; /* letter spacing (default 0em) */
+
+  --radius-sm: var(--radius);
+  --radius-md: calc(var(--radius) + 2px);
+  --radius-lg: calc(var(--radius) + 4px);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-muted: var(--sidebar-muted); /* custom */
+
+  /* Custom Theme Colors */
+  --color-brand: var(--brand);
+  --color-alternate-9: var(--alternate-9);
+  --color-alternate-8: var(--alternate-8);
+  --color-alternate-7: var(--alternate-7);
+  --color-alternate-6: var(--alternate-6);
+  --color-alternate-5: var(--alternate-5);
+  --color-alternate-4: var(--alternate-4);
+  --color-alternate-3: var(--alternate-3);
+  --color-alternate-2: var(--alternate-2);
+  --color-alternate-1: var(--alternate-1);
+  --color-informative-foreground: var(--informative-foreground);
+  --color-informative: var(--informative);
+  --color-success-foreground: var(--success-foreground);
+  --color-success: var(--success);
+  --color-link: var(--link);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning: var(--warning);
+  --color-transparent: var(--transparent);
+}
+
+:root {
+  --radius: 0.25rem;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: var(--brand);
+  --primary-foreground: oklch(0.269 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --chart-1: oklch(0.646 0.222 41.116);
+  --chart-2: oklch(0.6 0.118 184.704);
+  --chart-3: oklch(0.398 0.07 227.392);
+  --chart-4: oklch(0.828 0.189 84.429);
+  --chart-5: oklch(0.769 0.188 70.08);
+  --sidebar: oklch(0.922 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.87 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar-muted: oklch(0.715 0 0); /* custom */
+
+  /* Custom Theme Colors */
+  --brand: oklch(0.963 0.166 113.862);
+  --warning: oklch(0.769 0.165 70.08);
+  --warning-foreground: oklch(0.987 0.026 102.212);
+  --link: oklch(0.839 0.1 229.594);
+  --success: oklch(0.635 0.185 147.775);
+  --success-foreground: oklch(0.941 0.023 151.642);
+  --informative: oklch(0.615 0.133 261.34);
+  --informative-foreground: oklch(0.969 0.006 255.475);
+  --alternate-1: oklch(0.776 0.003 264.539);
+  --alternate-2: oklch(0.65 0.226 27.094);
+  --alternate-3: oklch(0.763 0.165 60.077);
+  --alternate-4: oklch(0.875 0.165 91.772);
+  --alternate-5: oklch(0.741 0.199 147.068);
+  --alternate-6: oklch(0.759 0.113 210.52);
+  --alternate-7: oklch(0.682 0.167 246.753);
+  --alternate-8: oklch(0.733 0.158 302.329);
+  --alternate-9: oklch(0.779 0.146 350.729);
+  --transparent: oklch(1 0 0 / 0);
+}
+
+.dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0.001 106.424);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: var(--brand);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --chart-1: oklch(0.488 0.243 264.376);
+  --chart-2: oklch(0.696 0.17 162.48);
+  --chart-3: oklch(0.769 0.188 70.08);
+  --chart-4: oklch(0.627 0.265 303.9);
+  --chart-5: oklch(0.645 0.246 16.439);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.715 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
+  --sidebar-muted: oklch(0.439 0 0); /* custom */
+
+  /* Custom Theme Colors */
+  --brand: oklch(0.963 0.166 113.862);
+  --warning: oklch(0.837 0.164 84.429);
+  --warning-foreground: oklch(0.369 0.076 86.33);
+  --link: oklch(0.839 0.1 229.594);
+  --success: oklch(0.635 0.185 147.775);
+  --success-foreground: oklch(0.344 0.031 158.856);
+  --informative: oklch(0.615 0.133 261.34);
+  --informative-foreground: oklch(0.337 0.022 267.371);
+  --alternate-1: oklch(0.776 0.003 264.539);
+  --alternate-2: oklch(0.65 0.226 27.094);
+  --alternate-3: oklch(0.763 0.165 60.077);
+  --alternate-4: oklch(0.875 0.165 91.772);
+  --alternate-5: oklch(0.741 0.199 147.068);
+  --alternate-6: oklch(0.759 0.113 210.52);
+  --alternate-7: oklch(0.682 0.167 246.753);
+  --alternate-8: oklch(0.733 0.158 302.329);
+  --alternate-9: oklch(0.779 0.146 350.729);
+  --transparent: oklch(0 0 0 / 0);
+}
+
+@layer utilities {
+  /* Break long unbreakable strings (URLs, long words, etc.) */
+  .break-anywhere {
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
-  .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 210 40% 98%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 212.7 26.8% 83.9%;
+  /* Scale pulse animation for health check indicator */
+  .animate-scale-pulse {
+    animation: scale-pulse 2s ease-in-out infinite;
+  }
+}
+
+@keyframes scale-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.5);
   }
 }
 
 @layer base {
   * {
-    @apply border-border;
+    @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground font-sans tracking-normal;
+  }
+
+  /* Fix Radix UI ScrollArea Viewport wrapper div overflow issue */
+  /* The wrapper div has display: table and min-width: 100% which causes overflow */
+  [data-slot='scroll-area-viewport'] > div {
+    table-layout: fixed;
+  }
+
+  .heading-xl {
+    font-family: var(--font-sans);
+    font-size: 3rem; /* 48px */
+    line-height: 3rem; /* 48px */
+    font-weight: 600;
+    letter-spacing: var(--tracking-normal);
+  }
+  .heading-lg {
+    font-family: var(--font-sans);
+    font-size: 2.25rem; /* 36px */
+    line-height: 2.5rem; /* 40px */
+    font-weight: 500;
+    letter-spacing: var(--tracking-normal);
+  }
+  .heading-md {
+    font-family: var(--font-sans);
+    font-size: 1.875rem; /* 30px */
+    line-height: 2.25rem; /* 36px */
+    font-weight: 500;
+    letter-spacing: var(--tracking-normal);
+  }
+  .heading-sm {
+    font-family: var(--font-sans);
+    font-size: 1.5rem; /* 24px */
+    line-height: 2rem; /* 32px */
+    font-weight: 500;
+    letter-spacing: var(--tracking-normal);
   }
 }
-

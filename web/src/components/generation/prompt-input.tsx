@@ -7,13 +7,14 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { generationsApi, type DataSource } from '@/lib/api';
 import { useStore } from '@/lib/store';
-import { Sparkles, Loader2, Database, Globe, GitBranch } from 'lucide-react';
+import { Sparkles, Loader2, Database, Globe, GitBranch, Bot } from 'lucide-react';
 import { toast } from 'sonner';
 
-const typeIcons = {
+const typeIcons: Record<string, React.ComponentType<{ className?: string }>> = {
   postgresql: Database,
   rest: Globe,
   graphql: GitBranch,
+  kognitos: Bot,
 };
 
 interface PromptInputProps {

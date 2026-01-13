@@ -1,5 +1,5 @@
 // Data Source Types
-export type DataSourceType = 'rest' | 'graphql' | 'postgresql';
+export type DataSourceType = 'rest' | 'graphql' | 'postgresql' | 'kognitos';
 
 export interface DataSource {
   id: string;
@@ -7,7 +7,7 @@ export interface DataSource {
   type: DataSourceType;
   name: string;
   description?: string;
-  config: RestConfig | GraphQLConfig | PostgreSQLConfig;
+  config: RestConfig | GraphQLConfig | PostgreSQLConfig | KognitosConfig;
   schema?: DataSourceSchema;
   /** Validation state for this data source */
   validation?: DataSourceValidation;
@@ -82,6 +82,61 @@ export interface PostgreSQLConfig {
   selectedSchemas?: string[];
 }
 
+// Kognitos Configuration
+export interface KognitosConfig {
+  type: 'kognitos';
+  organizationId: string;
+  workspaceId: string;
+  apiKey: string;
+  /** Optional: filter to specific automation IDs */
+  selectedAutomations?: string[];
+}
+
+// Kognitos Schema Types
+export interface KognitosInputSpec {
+  name: string;
+  type?: string;  // Simplified type for display (e.g., "file", "string", "number")
+  scalarType?: string;  // Raw scalar type from API (e.g., "VALUE_SCALAR_TYPE_FILE")
+  description?: string;
+  required?: boolean;
+  default?: unknown;
+}
+
+export interface KognitosAutomation {
+  id: string;  // Extracted from resource path (last segment)
+  name: string;  // Full resource path
+  displayName?: string;  // Human-readable name
+  description?: string;
+  englishCode?: string;  // Natural language description of automation
+  code?: string;  // The actual automation code
+  inputSpecs?: KognitosInputSpec[];
+  status: 'active' | 'inactive' | 'draft';
+  version?: string;
+  latestPublishedVersion?: string;
+  createdAt: string;
+  updatedAt: string;
+  publishedAt?: string;
+}
+
+export interface KognitosRun {
+  id: string;
+  automationId: string;
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
+  startedAt: string;
+  completedAt?: string;
+  error?: string;
+  inputs?: Record<string, unknown>;
+  outputs?: Record<string, unknown>;
+}
+
+export interface KognitosParsedSchema {
+  organizationId: string;
+  workspaceId: string;
+  automations: KognitosAutomation[];
+  /** Base URL for the Kognitos API */
+  baseUrl: string;
+}
+
 // Schema representations
 export interface DataSourceSchema {
   raw: string;
@@ -105,6 +160,8 @@ export interface ParsedSchema {
   dynamicParameters?: DataSourceDynamicParam[];
   // Whether there are unresolved dynamic parameters
   hasUnresolvedParams?: boolean;
+  // Kognitos-specific fields
+  kognitos?: KognitosParsedSchema;
 }
 
 export interface TableSchema {
@@ -232,13 +289,13 @@ export interface CreateDataSourceRequest {
   type: DataSourceType;
   name: string;
   description?: string;
-  config: RestConfig | GraphQLConfig | PostgreSQLConfig;
+  config: RestConfig | GraphQLConfig | PostgreSQLConfig | KognitosConfig;
 }
 
 export interface UpdateDataSourceRequest {
   name?: string;
   description?: string;
-  config?: RestConfig | GraphQLConfig | PostgreSQLConfig;
+  config?: RestConfig | GraphQLConfig | PostgreSQLConfig | KognitosConfig;
 }
 
 export interface LinkDataSourceRequest {

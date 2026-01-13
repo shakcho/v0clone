@@ -10,6 +10,9 @@ import type { Context } from 'hono';
 import {
   generationRepository,
 } from '../../services/generations';
+import { logger } from '../../lib/logger';
+
+const log = logger.child({ scope: 'list-controller' });
 
 /**
  * List all generations for a project
@@ -28,7 +31,7 @@ export async function listGenerations(c: Context) {
       generations: generations.map(generationRepository.formatGeneration),
     });
   } catch (error) {
-    console.error('Error listing generations:', error);
+    log.error({ err: error }, 'Error listing generations');
     return c.json(
       { error: error instanceof Error ? error.message : 'Failed to list generations' },
       500
@@ -54,7 +57,7 @@ export async function getGeneration(c: Context) {
       generation: generationRepository.formatGeneration(generation),
     });
   } catch (error) {
-    console.error('Error getting generation:', error);
+    log.error({ err: error }, 'Error getting generation');
     return c.json(
       { error: error instanceof Error ? error.message : 'Failed to get generation' },
       500
@@ -84,7 +87,7 @@ export async function getLatestGeneration(c: Context) {
       generation: generationRepository.formatGeneration(generation),
     });
   } catch (error) {
-    console.error('Error getting latest generation:', error);
+    log.error({ err: error }, 'Error getting latest generation');
     return c.json(
       { error: error instanceof Error ? error.message : 'Failed to get latest generation' },
       500

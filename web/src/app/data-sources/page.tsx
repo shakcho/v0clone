@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Button } from '@/components/ui/button';
+import { Button } from '@kognitos/lattice';
 import { Skeleton } from '@/components/ui/skeleton';
 import { DataSourceList } from '@/components/data-sources/data-source-list';
 import { AddDataSourceDialog } from '@/components/data-sources/add-data-source-dialog';

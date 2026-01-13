@@ -92,6 +92,9 @@ export interface AgentContext {
   
   /** Debug mode - enables verbose logging */
   debug?: boolean;
+  
+  /** Whether this is a retry of a previous operation */
+  isRetry?: boolean;
 }
 
 // ============================================================================
@@ -172,6 +175,22 @@ export interface FileGenerationResult {
   operation: 'create' | 'update';
   success: boolean;
   error?: string;
+  /** Diff information if generated via diff mode (for updates) */
+  diff?: {
+    path: string;
+    hunks: Array<{
+      oldStart: number;
+      oldLines: number;
+      newStart: number;
+      newLines: number;
+      lines: Array<{
+        type: 'add' | 'remove' | 'context';
+        content: string;
+        lineNumber?: number;
+      }>;
+    }>;
+    description?: string;
+  };
 }
 
 // ============================================================================

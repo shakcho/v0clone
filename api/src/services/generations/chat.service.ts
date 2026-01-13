@@ -5,6 +5,9 @@
  */
 
 import { supabase } from '../../db/client';
+import { logger } from '../../lib/logger';
+
+const log = logger.child({ scope: 'chat-service' });
 
 export interface ChatMessage {
   role: 'user' | 'assistant';
@@ -26,7 +29,7 @@ export async function getChatHistory(
     .limit(limit);
 
   if (error) {
-    console.error('Failed to load chat history:', error);
+    log.error({ err: error, projectId }, 'Failed to load chat history');
     return [];
   }
 
