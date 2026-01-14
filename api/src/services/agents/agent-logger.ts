@@ -61,15 +61,13 @@ export async function logAgentPrompt(params: {
 }): Promise<void> {
   const { projectId, generationId, agentName, systemPrompt, userPrompt } = params;
   
-  // Structured logging for prompts
-  log.debug({
+  // Log full prompts at info level for visibility
+  log.info({
     agent: agentName,
     type: 'prompt',
     systemPromptLength: systemPrompt.length,
     userPromptLength: userPrompt.length,
-    systemPromptPreview: systemPrompt.slice(0, 200),
-    userPromptPreview: userPrompt.slice(0, 200),
-  }, `${agentName} PROMPTS`);
+  }, `\n${'='.repeat(80)}\n${agentName} - SYSTEM PROMPT (${systemPrompt.length} chars)\n${'='.repeat(80)}\n${systemPrompt}\n${'='.repeat(80)}\n${agentName} - USER PROMPT (${userPrompt.length} chars)\n${'='.repeat(80)}\n${userPrompt}\n${'='.repeat(80)}`);
   
   try {
     await supabase.from('agent_logs').insert({
@@ -103,16 +101,15 @@ export async function logAgentResponse(params: {
 }): Promise<void> {
   const { projectId, generationId, agentName, response, durationMs, tokenCount } = params;
   
-  // Structured logging for responses
-  log.debug({
+  // Log full response at info level for visibility
+  log.info({
     agent: agentName,
     type: 'response',
     durationMs,
     durationSec: (durationMs / 1000).toFixed(1),
     responseLength: response.length,
     tokenCount,
-    responsePreview: response.slice(0, 200),
-  }, `${agentName} RESPONSE`);
+  }, `\n${'='.repeat(80)}\n${agentName} - RESPONSE (${response.length} chars, ${(durationMs / 1000).toFixed(1)}s)\n${'='.repeat(80)}\n${response.slice(0, 5000)}${response.length > 5000 ? '\n... (truncated)' : ''}\n${'='.repeat(80)}`);
   
   try {
     await supabase.from('agent_logs').insert({

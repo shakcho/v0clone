@@ -18,7 +18,8 @@ export async function generateFiles(
   filePlans: FilePlan[],
   onEvent?: FilesGenerationOptions['onEvent'],
   onFileGenerated?: FilesGenerationOptions['onFileGenerated'],
-  existingGeneratedFiles?: GeneratedFile[]
+  existingGeneratedFiles?: GeneratedFile[],
+  dataSourcePrompt?: string
 ): Promise<GeneratedFile[]> {
   emit(onEvent, { type: 'agent_start', agent: 'CodeGenerationAgent' });
   
@@ -31,7 +32,8 @@ export async function generateFiles(
     generatedFiles,
     filePlans,
     onEvent,
-    onFileGenerated
+    onFileGenerated,
+    dataSourcePrompt
   );
   
   emit(onEvent, { type: 'agent_complete', agent: 'CodeGenerationAgent', data: { filesGenerated: generatedFiles.length } });
@@ -72,7 +74,8 @@ async function generateAllFiles(
   generatedFiles: GeneratedFile[],
   allPlannedFiles: FilePlan[],
   onEvent: FilesGenerationOptions['onEvent'],
-  onFileGenerated: FilesGenerationOptions['onFileGenerated']
+  onFileGenerated: FilesGenerationOptions['onFileGenerated'],
+  dataSourcePrompt?: string
 ): Promise<void> {
   const alreadyGeneratedPaths = new Set(generatedFiles.map(f => f.path));
   
@@ -87,6 +90,7 @@ async function generateAllFiles(
       generatedFiles,
       allPlannedFiles,
       onEvent,
+      dataSourcePrompt,
     });
     
     

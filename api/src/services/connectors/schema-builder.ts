@@ -33,12 +33,24 @@ export interface UnifiedDataContext {
   apiClientTemplate: string;
 }
 
+/** PostgreSQL connection parameters for code generation */
+export interface PostgreSQLConnectionParams {
+  host: string;
+  port: number;
+  database: string;
+  username: string;
+  password: string;
+  ssl?: boolean;
+}
+
 export interface DataSourceContext {
   name: string;
-  type: 'rest' | 'graphql' | 'postgresql';
+  type: 'rest' | 'graphql' | 'postgresql' | 'kognitos';
   description?: string;
   /** Base URL for API calls */
   baseUrl?: string;
+  /** PostgreSQL connection parameters (for code generation) */
+  postgresqlParams?: PostgreSQLConnectionParams;
   /** Available operations/endpoints */
   operations: OperationContext[];
   /** Entity types from this source */
@@ -478,6 +490,14 @@ function buildPostgreSQLContext(
     name,
     type: 'postgresql',
     description,
+    postgresqlParams: {
+      host: config.host,
+      port: config.port,
+      database: config.database,
+      username: config.username,
+      password: config.password,
+      ssl: config.ssl,
+    },
     operations,
     entities,
   };
@@ -950,6 +970,42 @@ export function generateDataSourcePrompt(dataSources: DataSource[]): string {
       }
       sections.push('');
     }
+  }
+
+  // Add PostgreSQL environment variables section
+  const postgresqlSources = context.sources.filter(s => s.type === 'postgresql' && s.postgresqlParams);
+  if (postgresqlSources.length > 0) {
+    sections.push('## ⚠️ CRITICAL: PostgreSQL Environment Variables');
+    sections.push('');
+    sections.push('When generating `.env.local` or any environment configuration, you MUST use the EXACT values below.');
+    sections.push('**DO NOT use placeholder values** like `user`, `password`, `localhost`, `5432`, `mydb`.');
+    sections.push('');
+    sections.push('### Required .env.local Content:');
+    sections.push('');
+    sections.push('```env');
+    for (const source of postgresqlSources) {
+      const params = source.postgresqlParams!;
+      // Use a prefix based on source name for multiple databases
+      const prefix = postgresqlSources.length > 1 
+        ? source.name.toUpperCase().replace(/[^A-Z0-9]/g, '_') + '_'
+        : '';
+      
+      // Build POSTGRES_URL for @vercel/postgres
+      const sslParam = params.ssl ? '?sslmode=require' : '';
+      const connectionUrl = `postgres://${params.username}:${params.password}@${params.host}:${params.port}/${params.database}${sslParam}`;
+      
+      sections.push(`# ${source.name} database connection`);
+      sections.push(`${prefix}POSTGRES_URL=${connectionUrl}`);
+      sections.push('');
+    }
+    sections.push('```');
+    sections.push('');
+    sections.push('### IMPORTANT:');
+    sections.push('- Copy the EXACT POSTGRES_URL value above into your `.env.local` file');
+    sections.push('- @vercel/postgres automatically reads POSTGRES_URL from environment');
+    sections.push('- Never expose connection credentials in client-side code');
+    sections.push('- Use `import { sql } from "@vercel/postgres"` for database queries');
+    sections.push('');
   }
 
   // Add usage instructions

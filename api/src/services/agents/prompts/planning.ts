@@ -137,6 +137,16 @@ For FIX intent:
 5. **Build/Compilation Error**:
    - Fix syntax errors or type errors in the relevant file
 
+6. **Database Connection Issues**:
+   - **CRITICAL**: Look at the "Configuration Files" section in the user message
+   - Database connection strings should be in .env.local, NOT hardcoded in lib/db.ts
+   - If user says "wrong database connection", check EXISTING FILES for:
+     * Files marked with [ENV_FILE] or [DATABASE_CONNECTION] patterns
+     * .env.local file - this is where DATABASE_URL should be set
+   - Plan to update the .env.local file with the correct connection string
+   - The correct DATABASE_URL is provided in the DATA SOURCES section - use that EXACT value
+   - Do NOT guess or create placeholder connection strings!
+
 IMPORTANT: Always include the file that needs fixing in your plan. For import errors, update the import statements to use the correct paths.
 `;
 
@@ -146,23 +156,62 @@ IMPORTANT: Always include the file that needs fixing in your plan. For import er
 }
 
 /**
+ * Extended file info with pattern detection
+ */
+interface ExtendedFileInfo {
+  path: string;
+  size: number;
+  patterns?: string[];
+  contentPreview?: string;
+}
+
+/**
  * Build the user message for the planning agent
  */
 export function buildPlanningUserMessage(
   userPrompt: string,
-  existingFiles: Array<{ path: string; size: number }>,
+  existingFiles: Array<{ path: string; size: number; patterns?: string[]; contentPreview?: string }>,
   dataSources: Array<{ name: string; type: string }>,
   endpointAnalysis: EndpointAnalysisResult | null,
   intentType: 'create' | 'update' | 'fix' | 'clarify'
 ): string {
+  // Build file list with detected patterns
+  const filesList = existingFiles.length > 0 
+    ? existingFiles.map(f => {
+        let line = `- ${f.path} (${f.size} chars)`;
+        if (f.patterns && f.patterns.length > 0) {
+          line += ` [CONTAINS: ${f.patterns.join(', ')}]`;
+        }
+        return line;
+      }).join('\n')
+    : 'No existing files - new project';
+  
+  // Build config files section with content previews
+  const configFiles = existingFiles.filter(f => 
+    f.patterns?.includes('ENV_FILE') || 
+    f.patterns?.includes('DATABASE_CONNECTION') ||
+    f.path.includes('.env')
+  );
+  
+  const configFilesSection = configFiles.length > 0 
+    ? `\n## Configuration Files (Important for FIX intents)
+These files contain environment variables and database connection settings:
+
+${configFiles.map(f => {
+  let section = `### ${f.path}`;
+  if (f.contentPreview) {
+    section += `\n\`\`\`\n${f.contentPreview}${f.size > 500 ? '\n... (truncated)' : ''}\n\`\`\``;
+  }
+  return section;
+}).join('\n\n')}`
+    : '';
+
   return `## User Request
 "${userPrompt}"
 
 ## Existing Files
-${existingFiles.length > 0 
-  ? existingFiles.map(f => `- ${f.path} (${f.size} chars)`).join('\n')
-  : 'No existing files - new project'
-}
+${filesList}
+${configFilesSection}
 
 ## Available Data Sources
 ${dataSources.map(ds => `- ${ds.name} (${ds.type})`).join('\n') || 'None'}
@@ -172,6 +221,11 @@ ${endpointAnalysis ? `
 ${endpointAnalysis.endpoints.map(ep => `- ${ep.method} ${ep.path}: ${ep.reason}`).join('\n')}
 ` : ''}
 
-Create a plan for ${intentType === 'create' ? 'building' : intentType === 'update' ? 'updating' : 'fixing'} the code.`;
+Create a plan for ${intentType === 'create' ? 'building' : intentType === 'update' ? 'updating' : 'fixing'} the code.
+
+**IMPORTANT for FIX intent:** If the user mentions database connection issues:
+1. Check the Configuration Files section above for .env.local or similar files
+2. The actual DATABASE_URL should be updated in environment files, not hardcoded in code
+3. Look for files with [DATABASE_CONNECTION] pattern - these use the database config`;
 }
 

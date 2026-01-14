@@ -746,20 +746,45 @@ export function DataSourceDetailDialog({
               );
             })()}
 
-            {dataSource.type === 'postgresql' && (
-              <div>
-                <Label>Connection String</Label>
-                <code className="block px-3 py-2 text-xs bg-muted rounded font-mono mt-1">
-                  {(dataSource.config as PostgreSQLConfig).connectionString.replace(
-                    /:[^:@]+@/,
-                    ':****@'
+            {dataSource.type === 'postgresql' && (() => {
+              const config = dataSource.config as PostgreSQLConfig;
+              return (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <Label className="text-xs text-muted-foreground">Host</Label>
+                      <p className="text-sm font-mono mt-1 px-3 py-2 bg-muted rounded">{config.host}</p>
+                    </div>
+                    <div>
+                      <Label className="text-xs text-muted-foreground">Port</Label>
+                      <p className="text-sm font-mono mt-1 px-3 py-2 bg-muted rounded">{config.port}</p>
+                    </div>
+                  </div>
+                  <div>
+                    <Label className="text-xs text-muted-foreground">Database</Label>
+                    <p className="text-sm font-mono mt-1 px-3 py-2 bg-muted rounded">{config.database}</p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <Label className="text-xs text-muted-foreground">Username</Label>
+                      <p className="text-sm font-mono mt-1 px-3 py-2 bg-muted rounded">{config.username}</p>
+                    </div>
+                    <div>
+                      <Label className="text-xs text-muted-foreground">Password</Label>
+                      <p className="text-sm font-mono mt-1 px-3 py-2 bg-muted rounded">••••••••</p>
+                    </div>
+                  </div>
+                  {config.ssl && (
+                    <div>
+                      <Badge variant="outline" className="text-xs">SSL Enabled</Badge>
+                    </div>
                   )}
-                </code>
-                <p className="text-xs text-muted-foreground mt-1">
-                  Connection string is masked for security. Delete and recreate to change.
-                </p>
-              </div>
-            )}
+                  <p className="text-xs text-muted-foreground">
+                    Connection details are read-only. Delete and recreate to change.
+                  </p>
+                </div>
+              );
+            })()}
           </TabsContent>
 
           <TabsContent value="schema" className="mt-4 overflow-hidden">

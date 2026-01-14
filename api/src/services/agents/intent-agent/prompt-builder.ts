@@ -57,6 +57,33 @@ You have access to FULL CONTEXT including:
      * "Module not found: Can't resolve 'xyz'" in "app/page.tsx" → errorFile: "app/page.tsx"
    - Remove leading "./" from file paths when extracting
    
+   **CRITICAL: Database/Configuration Fix Detection:**
+   - When user mentions "wrong database connection", "wrong DB params", "incorrect DATABASE_URL":
+     * Look at the Existing Code Status - files marked with [DATABASE_CONNECTION] or [ENV_FILE]
+     * The errorFile should be the .env.local file (if it exists) OR the file that uses DATABASE_URL
+     * NOT lib/db.ts unless that file is explicitly mentioned
+   - Prioritize environment files (.env.local, .env) over code files for config issues
+   - Look at file paths: files with [ENV_FILE] pattern contain environment variables
+   
+   **CRITICAL: Code Identifier Discovery (USE grep_files TOOL!)**
+   When user mentions specific code identifiers without specifying the file path, you MUST use the grep_files tool to find the correct file:
+   
+   - Function/method names: "getUsersFromDatabase", "handleSubmit", "fetchData"
+   - Variable names: "sortBy", "defaultLimit", "API_URL"
+   - Class names: "UserService", "DatabaseClient"
+   - Constant names: "MAX_RETRIES", "DEFAULT_TIMEOUT"
+   
+   Examples that REQUIRE grep_files search:
+   - "The getUsersFromDatabase method uses wrong default value" → grep for "getUsersFromDatabase" to find file
+   - "The sortBy default is incorrect" → grep for "sortBy" to find where it's defined
+   - "Fix the handleSubmit validation" → grep for "handleSubmit" to locate the file
+   
+   Workflow:
+   1. Extract identifier from user message (e.g., "getUsersFromDatabase")
+   2. Call grep_files tool with pattern: "getUsersFromDatabase" or "function getUsersFromDatabase"
+   3. Use the file path from grep results as errorFile in fixScope
+   4. NEVER guess the file path - always search when user mentions code identifiers
+   
 4. **CLARIFY** - You need more information to proceed
    - The request is too vague AND you can't infer from data sources
    - Contradictory requirements

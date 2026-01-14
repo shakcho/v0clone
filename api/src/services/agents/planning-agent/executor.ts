@@ -52,13 +52,84 @@ export async function runPlanningAgent(options: PlanningAgentOptions): Promise<P
 }
 
 /**
+ * Patterns to detect in files for better context understanding
+ */
+const IMPORTANT_PATTERNS = {
+  databaseConnection: [
+    /DATABASE_URL/i,
+    /connectionString/i,
+    /postgres(ql)?:\/\//i,
+    /process\.env\.(DATABASE|DB)/i,
+    /new Client\(/i,
+    /prisma/i,
+    /drizzle/i,
+  ],
+  envFile: [
+    /^[A-Z_]+=.+$/m, // Environment variable format
+  ],
+  apiConfig: [
+    /API_KEY/i,
+    /API_URL/i,
+    /BASE_URL/i,
+  ],
+} as const;
+
+/**
  * Build existing files info for the prompt
  */
 function buildExistingFilesInfo(context: PlanningAgentOptions['context']): ExistingFileInfo[] {
-  return context.existingCode?.files?.map(f => ({
-    path: f.path,
-    size: f.content.length,
-  })) || [];
+  return context.existingCode?.files?.map(f => {
+    const patterns = detectPatterns(f.content, f.path);
+    const isConfigFile = f.path.includes('.env') || f.path.includes('config') || patterns.length > 0;
+    
+    return {
+      path: f.path,
+      size: f.content.length,
+      patterns: patterns.length > 0 ? patterns : undefined,
+      // Include content preview for config files (limited to 500 chars)
+      contentPreview: isConfigFile ? f.content.slice(0, 500) : undefined,
+    };
+  }) || [];
+}
+
+/**
+ * Detect important patterns in file content
+ */
+function detectPatterns(content: string, path: string): string[] {
+  const patterns: string[] = [];
+  
+  // Check if this is an env file by path
+  if (path.includes('.env')) {
+    patterns.push('ENV_FILE');
+  }
+  
+  // Check for database connection patterns
+  for (const pattern of IMPORTANT_PATTERNS.databaseConnection) {
+    if (pattern.test(content)) {
+      patterns.push('DATABASE_CONNECTION');
+      break;
+    }
+  }
+  
+  // Check for env file patterns (if not already detected by path)
+  if (!patterns.includes('ENV_FILE')) {
+    for (const pattern of IMPORTANT_PATTERNS.envFile) {
+      if (pattern.test(content) && path.includes('.env')) {
+        patterns.push('ENV_FILE');
+        break;
+      }
+    }
+  }
+  
+  // Check for API config patterns
+  for (const pattern of IMPORTANT_PATTERNS.apiConfig) {
+    if (pattern.test(content)) {
+      patterns.push('API_CONFIG');
+      break;
+    }
+  }
+  
+  return patterns;
 }
 
 /**

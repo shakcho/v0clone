@@ -19,6 +19,8 @@ export interface FileGenerationOptions {
   generatedFiles: GeneratedFile[];
   allPlannedFiles: FilePlan[];
   onEvent?: AgentEventCallback;
+  /** Data source schema information to include in the prompt */
+  dataSourcePrompt?: string;
 }
 
 /**
@@ -30,6 +32,8 @@ export interface FilesGenerationOptions {
   onEvent?: AgentEventCallback;
   onFileGenerated?: (file: GeneratedFile, allFiles: GeneratedFile[]) => Promise<void>;
   existingGeneratedFiles?: GeneratedFile[];
+  /** Data source schema information to include in the prompt */
+  dataSourcePrompt?: string;
 }
 
 /**

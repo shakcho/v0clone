@@ -14,7 +14,7 @@ import {
   type GenerationRow,
 } from '../../services/generations';
 import { orchestrate, type OrchestratorResult } from '../../services/agents/orchestrator';
-import type { DataSource, GeneratedCode } from '../../types';
+import type { DataSource, GeneratedCode, GeneratedFile } from '../../types';
 import type { PlanningResult } from '../../services/agents/types';
 import { logger } from '../../lib/logger';
 

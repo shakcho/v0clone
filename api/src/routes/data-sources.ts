@@ -44,7 +44,12 @@ const graphqlConfigSchema = z.object({
 
 const postgresqlConfigSchema = z.object({
   type: z.literal('postgresql'),
-  connectionString: z.string(),
+  host: z.string().min(1, 'Host is required'),
+  port: z.number().int().min(1).max(65535).default(5432),
+  database: z.string().min(1, 'Database name is required'),
+  username: z.string().min(1, 'Username is required'),
+  password: z.string(), // Can be empty for some setups
+  ssl: z.boolean().optional().default(false),
   selectedTables: z.array(z.string()).optional(),
   selectedSchemas: z.array(z.string()).optional(),
 });
@@ -429,24 +434,30 @@ dataSources.get('/linked/:projectId', async (c) => {
 
 // PostgreSQL-specific endpoints
 
-// Validate PostgreSQL connection
-dataSources.post('/postgresql/validate', zValidator('json', z.object({
-  connectionString: z.string(),
-})), async (c) => {
-  const { connectionString } = c.req.valid('json');
+// Validation schema for PostgreSQL connection params
+const postgresqlConnectionParamsSchema = z.object({
+  host: z.string().min(1, 'Host is required'),
+  port: z.number().int().min(1).max(65535).default(5432),
+  database: z.string().min(1, 'Database name is required'),
+  username: z.string().min(1, 'Username is required'),
+  password: z.string(),
+  ssl: z.boolean().optional().default(false),
+});
 
-  const result = await validatePostgreSQLConnection(connectionString);
+// Validate PostgreSQL connection
+dataSources.post('/postgresql/validate', zValidator('json', postgresqlConnectionParamsSchema), async (c) => {
+  const params = c.req.valid('json');
+
+  const result = await validatePostgreSQLConnection(params);
   return c.json(result, 200);
 });
 
 // Get available schemas
-dataSources.post('/postgresql/schemas', zValidator('json', z.object({
-  connectionString: z.string(),
-})), async (c) => {
-  const { connectionString } = c.req.valid('json');
+dataSources.post('/postgresql/schemas', zValidator('json', postgresqlConnectionParamsSchema), async (c) => {
+  const params = c.req.valid('json');
 
   try {
-    const schemas = await getAvailableSchemas(connectionString);
+    const schemas = await getAvailableSchemas(params);
     return c.json({ schemas }, 200);
   } catch (error) {
     return c.json({ 
@@ -456,14 +467,13 @@ dataSources.post('/postgresql/schemas', zValidator('json', z.object({
 });
 
 // Get available tables
-dataSources.post('/postgresql/tables', zValidator('json', z.object({
-  connectionString: z.string(),
+dataSources.post('/postgresql/tables', zValidator('json', postgresqlConnectionParamsSchema.extend({
   schemas: z.array(z.string()).optional(),
 })), async (c) => {
-  const { connectionString, schemas } = c.req.valid('json');
+  const { schemas, ...params } = c.req.valid('json');
 
   try {
-    const tables = await getAvailableTables(connectionString, schemas);
+    const tables = await getAvailableTables(params, schemas);
     return c.json({ tables }, 200);
   } catch (error) {
     return c.json({ 

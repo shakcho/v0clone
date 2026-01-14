@@ -26,6 +26,10 @@ export interface PlanningAgentOptions {
 export interface ExistingFileInfo {
   path: string;
   size: number;
+  /** Detected patterns in the file (e.g., DATABASE_CONNECTION, ENV_FILE) */
+  patterns?: string[];
+  /** Brief content preview for important config files */
+  contentPreview?: string;
 }
 
 /**
@@ -34,6 +38,8 @@ export interface ExistingFileInfo {
 export interface DataSourceInfo {
   name: string;
   type: string;
+  /** Schema description for the data source */
+  schemaDescription?: string;
 }
 
 /**

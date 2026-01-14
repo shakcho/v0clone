@@ -18,6 +18,8 @@ export function buildIntentAgentContext(context: AgentContext): IntentAgentConte
     dataSourcesSummary: buildDataSourcesSummary(context.dataSources || []),
     existingCodeSummary: buildExistingCodeSummary(context),
     chatHistorySummary: buildChatHistorySummary(context),
+    // Include raw files for code search tools
+    existingFiles: context.existingCode?.files?.map(f => ({ path: f.path, content: f.content })),
   };
 }
 

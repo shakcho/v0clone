@@ -17,6 +17,7 @@ import { runPreflightIfNeeded, buildEndpointAnalysis } from './preflight-handler
 import { handleClarification } from './clarification-handler';
 import { mergeWithExistingCode, buildGeneratedCode } from './code-merger';
 import { logger } from '../../../lib/logger';
+import { generateDataSourcePrompt } from '../../connectors';
 
 // Create orchestrator logger
 const orchestratorLog = logger.child({ scope: 'orchestrator' });
@@ -135,13 +136,20 @@ async function runOrchestrationPipeline(
   // Step 3: Planning
   const plan = await runPlanning(context, intent, preflightResult, onEvent);
   
-  // Step 4: Code Generation
+  // Step 4: Generate data source prompt for file generation
+  const dataSourcePrompt = generateDataSourcePrompt(context.dataSources);
+  if (dataSourcePrompt) {
+    log('Orchestrator', `Generated data source prompt (${dataSourcePrompt.length} chars) for ${context.dataSources.length} data source(s)`);
+  }
+  
+  // Step 5: Code Generation
   const generatedFiles = await generateFiles(
     context,
     plan.files,
     onEvent,
     onFileGenerated,
-    partialProgress?.generatedFiles
+    partialProgress?.generatedFiles,
+    dataSourcePrompt
   );
   
   
@@ -157,7 +165,7 @@ async function runOrchestrationPipeline(
     };
   }
   
-  // Step 5: Merge with existing code
+  // Step 6: Merge with existing code
   const finalFiles = mergeWithExistingCode(intent, existingCode, generatedFiles);
   
   log('Orchestrator', `Merged ${generatedFiles.length} new/updated files with ${finalFiles.length - generatedFiles.length} existing files`);

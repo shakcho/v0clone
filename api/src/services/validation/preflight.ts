@@ -16,8 +16,10 @@ import { generateText } from 'ai';
 import type { DataSource, RestConfig, EndpointSchema } from '../../types';
 import { detectDynamicParameters, checkApiHealth, analyzeResponseStructure } from './api-validator';
 import { logger } from '../../lib/logger';
+import { logAgentPrompt, logAgentResponse } from '../agents/agent-logger';
 
 const MODEL = 'claude-sonnet-4-5-20250929';
+const AGENT_NAME = 'PreflightValidation';
 const log = logger.child({ scope: 'preflight' });
 
 // ============================================================================
@@ -322,6 +324,14 @@ Analyze which endpoints are needed and what parameters are required.`;
   try {
     const startTime = Date.now();
     
+    // Log prompts being sent to LLM
+    logAgentPrompt({
+      projectId: 'preflight-validation',
+      agentName: AGENT_NAME,
+      systemPrompt,
+      userPrompt: userMessage,
+    }).catch(() => {});
+    
     const result = await generateText({
       model: anthropic(MODEL),
       system: systemPrompt,
@@ -329,8 +339,16 @@ Analyze which endpoints are needed and what parameters are required.`;
       temperature: 0.1, // Low temperature for consistent analysis
     });
     
-    const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-    log.info({ durationSec: elapsed }, 'Endpoint analysis complete');
+    const elapsed = Date.now() - startTime;
+    log.info({ durationSec: (elapsed / 1000).toFixed(1) }, 'Endpoint analysis complete');
+    
+    // Log response
+    logAgentResponse({
+      projectId: 'preflight-validation',
+      agentName: AGENT_NAME,
+      response: result.text,
+      durationMs: elapsed,
+    }).catch(() => {});
     
     // Parse the JSON response
     const text = result.text.trim();

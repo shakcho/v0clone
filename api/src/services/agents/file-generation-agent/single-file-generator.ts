@@ -5,8 +5,7 @@
  */
 
 import { anthropic } from '@ai-sdk/anthropic';
-import { generateText, zodSchema, stepCountIs } from 'ai';
-import { z } from 'zod';
+import { generateText, stepCountIs } from 'ai';
 import type { FileGenerationResult } from '../types';
 import type { FileGenerationOptions } from './types';
 import { FILE_GEN_MODEL } from '../constants';
@@ -15,7 +14,8 @@ import {
   buildFileGenerationUserMessage,
   cleanGeneratedCode,
 } from '../prompts';
-import { logAgentPrompt, logAgentResponse, logToolCall } from '../agent-logger';
+import { logAgentPrompt, logAgentResponse } from '../agent-logger';
+import { createFileGenerationTools, FILE_GENERATION_TOOLS_PROMPT, normalizePath } from '../tools';
 import { emit, log } from './event-emitter';
 import { generateUnifiedDiff, formatDiff, type FileDiff } from './diff-utils';
 
@@ -26,7 +26,7 @@ const MAX_FILES_TO_LOG = 3;
  * Generate a single file based on the plan
  */
 export async function generateFile(options: FileGenerationOptions): Promise<FileGenerationResult> {
-  const { context, filePlan, generatedFiles, allPlannedFiles, onEvent } = options;
+  const { context, filePlan, generatedFiles, allPlannedFiles, onEvent, dataSourcePrompt } = options;
   
   log(`${filePlan.operation.toUpperCase()} ${filePlan.path}`);
   emit(onEvent, { type: 'file_start', agent: AGENT_NAME, data: { path: filePlan.path } });
@@ -43,7 +43,8 @@ export async function generateFile(options: FileGenerationOptions): Promise<File
     filePlan.path,
     allPlannedFiles,
     previousFiles,
-    existingFiles
+    existingFiles,
+    dataSourcePrompt
   );
 
   try {
@@ -80,16 +81,7 @@ function getExistingContent(
   return existingFile?.content;
 }
 
-/**
- * Normalize a file path for comparison
- */
-function normalizePath(filePath: string): string {
-  return filePath
-    .replace(/^\.\//, '')     // Remove leading ./
-    .replace(/^\//, '')       // Remove leading /
-    .replace(/\\/g, '/')      // Normalize backslashes
-    .replace(/\/+/g, '/');    // Remove duplicate slashes
-}
+// normalizePath is imported from tools/types via tools/index
 
 /**
  * Execute the LLM call for file generation
@@ -121,186 +113,24 @@ async function executeLLMGeneration(
   if (isUpdate && existingContent) {
     log(`Using tool-based diff generation for ${filePath}`);
 
+    // Create tools from registry
+    const tools = createFileGenerationTools({
+      files: allExistingFiles || [],
+      currentFilePath: filePath,
+      currentFileContent: existingContent,
+      agentName: AGENT_NAME,
+    });
 
     let result;
     try {
       result = await generateText({
-      model: anthropic(FILE_GEN_MODEL),
-      system: systemPrompt + `\n\n## TOOL-ASSISTED GENERATION MODE\nYou have tools to explore the project:\n- read_file: Read any file\n- list_files: List files in a directory\n- grep_files: Search for patterns across files\n\nWORKFLOW:\n1. Use tools if needed to understand the codebase\n2. After tool use, output ONLY the complete file code\n\n⚠️ CRITICAL: Your FINAL output must be PURE CODE ONLY.\n- NO "I'll help you..." or "Here's the code..."\n- NO explanations before or after the code\n- Start with 'use client', import, or // comment\n- The response is written directly to a file`,
-      prompt: userMessage,
-      temperature: 0.3,
-      tools: {
-        read_file: {
-          description: 'Read any file in the project to understand its content, imports, or patterns',
-          inputSchema: zodSchema(z.object({
-            path: z.string().describe('The file path to read (e.g., "components/MyComponent.tsx" or "lib/utils.ts")'),
-          })),
-          execute: async ({ path }: { path: string }) => {
-            log(`Tool called: read_file(${path})`);
-            
-            // Normalize the path for matching
-            const normalizedRequestPath = normalizePath(path);
-            
-            // First check if it's the current file being updated
-            if (normalizedRequestPath === normalizePath(filePath) && existingContent) {
-              const toolResult = {
-                path,
-                content: existingContent,
-                message: 'Current file content retrieved. Generate the updated content.',
-              };
-              logToolCall({
-                agentName: AGENT_NAME,
-                toolName: 'read_file',
-                toolArgs: { path },
-                toolResult: { path, contentLength: existingContent.length, message: toolResult.message },
-              });
-              return toolResult;
-            }
-            
-            // Search in all existing files
-            const matchingFile = allExistingFiles?.find(f => 
-              normalizePath(f.path) === normalizedRequestPath
-            );
-            
-            if (matchingFile) {
-              const toolResult = {
-                path: matchingFile.path,
-                content: matchingFile.content,
-                message: 'File content retrieved successfully.',
-              };
-              logToolCall({
-                agentName: AGENT_NAME,
-                toolName: 'read_file',
-                toolArgs: { path },
-                toolResult: { path: matchingFile.path, contentLength: matchingFile.content.length, message: toolResult.message },
-              });
-              return toolResult;
-            }
-            
-            const errorResult = {
-              path,
-              error: `File not found. Available files: ${allExistingFiles?.map(f => f.path).slice(0, 10).join(', ') || 'none'}${(allExistingFiles?.length || 0) > 10 ? '...' : ''}`,
-            };
-            logToolCall({
-              agentName: AGENT_NAME,
-              toolName: 'read_file',
-              toolArgs: { path },
-              error: errorResult.error,
-            });
-            return errorResult;
-          },
-        },
-        list_files: {
-          description: 'List all files in the project to understand the project structure and find import paths',
-          inputSchema: zodSchema(z.object({
-            directory: z.string().optional().describe('Optional directory to filter (e.g., "components", "lib"). Leave empty to list all files.'),
-          })),
-          execute: async ({ directory }: { directory?: string }) => {
-            log(`Tool called: list_files(${directory || 'all'})`);
-            
-            let files = allExistingFiles?.map(f => f.path) || [];
-            
-            if (directory) {
-              const normalizedDir = directory.replace(/^\/|\/$/g, '');
-              files = files.filter(f => f.includes(normalizedDir));
-            }
-            
-            const toolResult = {
-              directory: directory || '/',
-              files,
-              count: files.length,
-              message: `Found ${files.length} files. Use these exact paths for imports.`,
-            };
-            
-            logToolCall({
-              agentName: AGENT_NAME,
-              toolName: 'list_files',
-              toolArgs: { directory },
-              toolResult,
-            });
-            
-            return toolResult;
-          },
-        },
-        grep_files: {
-          description: 'Search for a pattern (text or regex) across all files in the project. Use this to find imports, function definitions, component usages, or any code patterns.',
-          inputSchema: zodSchema(z.object({
-            pattern: z.string().describe('The text or regex pattern to search for (e.g., "InvoiceTable", "export function", "import.*from")'),
-            filePattern: z.string().optional().describe('Optional glob pattern to filter files (e.g., "*.tsx", "components/*"). Leave empty to search all files.'),
-          })),
-          execute: async ({ pattern, filePattern }: { pattern: string; filePattern?: string }) => {
-            log(`Tool called: grep_files(${pattern}, ${filePattern || 'all files'})`);
-            
-            const matches: Array<{
-              file: string;
-              line: number;
-              content: string;
-            }> = [];
-            
-            // Create regex from pattern (escape if not already a regex)
-            let regex: RegExp;
-            try {
-              regex = new RegExp(pattern, 'gi');
-            } catch {
-              // If invalid regex, treat as literal string
-              regex = new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-            }
-            
-            // Filter files by pattern if provided
-            let filesToSearch = allExistingFiles || [];
-            if (filePattern) {
-              const normalizedPattern = filePattern.replace(/\*/g, '');
-              filesToSearch = filesToSearch.filter(f => f.path.includes(normalizedPattern));
-            }
-            
-            // Search through files
-            for (const file of filesToSearch) {
-              const lines = file.content.split('\n');
-              for (let i = 0; i < lines.length; i++) {
-                if (regex.test(lines[i])) {
-                  matches.push({
-                    file: file.path,
-                    line: i + 1,
-                    content: lines[i].trim().substring(0, 200), // Limit line length
-                  });
-                  
-                  // Limit matches per file to avoid huge results
-                  if (matches.filter(m => m.file === file.path).length >= 5) {
-                    break;
-                  }
-                }
-                regex.lastIndex = 0; // Reset regex state
-              }
-              
-              // Limit total matches
-              if (matches.length >= 50) {
-                break;
-              }
-            }
-            
-            const toolResult = {
-              pattern,
-              filePattern: filePattern || '*',
-              matches,
-              matchCount: matches.length,
-              message: matches.length > 0 
-                ? `Found ${matches.length} matches. Use these to understand the codebase patterns.`
-                : `No matches found for "${pattern}". Try a different pattern.`,
-            };
-            
-            logToolCall({
-              agentName: AGENT_NAME,
-              toolName: 'grep_files',
-              toolArgs: { pattern, filePattern },
-              toolResult: { ...toolResult, matches: `${matches.length} matches` },
-            });
-            
-            return toolResult;
-          },
-        },
-      },
-      stopWhen: stepCountIs(5),
-    });
+        model: anthropic(FILE_GEN_MODEL),
+        system: systemPrompt + FILE_GENERATION_TOOLS_PROMPT,
+        prompt: userMessage,
+        temperature: 0.3,
+        tools,
+        stopWhen: stepCountIs(5),
+      });
     } catch (toolError) {
       throw toolError; // Re-throw to be caught by outer handler
     }
@@ -387,153 +217,18 @@ async function executeLLMGeneration(
   // CREATE operations - also use tools for project exploration
   log(`Using tool-assisted generation for ${filePath} (CREATE)`);
   
+  // Create tools from registry (no current file for CREATE)
+  const createTools = createFileGenerationTools({
+    files: allExistingFiles || [],
+    agentName: AGENT_NAME,
+  });
+
   const result = await generateText({
     model: anthropic(FILE_GEN_MODEL),
-    system: systemPrompt + `\n\n## TOOL-ASSISTED GENERATION MODE\nYou have tools to explore the project:\n- read_file: Read any file\n- list_files: List files in a directory\n- grep_files: Search for patterns across files\n\nWORKFLOW:\n1. Use tools if needed to understand the codebase\n2. After tool use, output ONLY the complete file code\n\n⚠️ CRITICAL: Your FINAL output must be PURE CODE ONLY.\n- NO "I'll help you..." or "Here's the code..."\n- NO explanations before or after the code\n- Start with 'use client', import, or // comment\n- The response is written directly to a file`,
+    system: systemPrompt + FILE_GENERATION_TOOLS_PROMPT,
     prompt: userMessage,
     temperature: 0.3,
-    tools: {
-      read_file: {
-        description: 'Read any file in the project to understand its content, imports, or patterns',
-        inputSchema: zodSchema(z.object({
-          path: z.string().describe('The file path to read (e.g., "components/MyComponent.tsx" or "lib/utils.ts")'),
-        })),
-        execute: async ({ path }: { path: string }) => {
-          log(`Tool called: read_file(${path})`);
-          
-          const normalizedRequestPath = normalizePath(path);
-          const matchingFile = allExistingFiles?.find(f => 
-            normalizePath(f.path) === normalizedRequestPath
-          );
-          
-          if (matchingFile) {
-            const toolResult = {
-              path: matchingFile.path,
-              content: matchingFile.content,
-              message: 'File content retrieved successfully.',
-            };
-            logToolCall({
-              agentName: AGENT_NAME,
-              toolName: 'read_file',
-              toolArgs: { path },
-              toolResult: { path: matchingFile.path, contentLength: matchingFile.content.length, message: toolResult.message },
-            });
-            return toolResult;
-          }
-          
-          const errorResult = {
-            path,
-            error: `File not found. Available files: ${allExistingFiles?.map(f => f.path).slice(0, 10).join(', ') || 'none'}${(allExistingFiles?.length || 0) > 10 ? '...' : ''}`,
-          };
-          logToolCall({
-            agentName: AGENT_NAME,
-            toolName: 'read_file',
-            toolArgs: { path },
-            error: errorResult.error,
-          });
-          return errorResult;
-        },
-      },
-      list_files: {
-        description: 'List all files in the project to understand the project structure and find import paths',
-        inputSchema: zodSchema(z.object({
-          directory: z.string().optional().describe('Optional directory to filter (e.g., "components", "lib"). Leave empty to list all files.'),
-        })),
-        execute: async ({ directory }: { directory?: string }) => {
-          log(`Tool called: list_files(${directory || 'all'})`);
-          
-          let files = allExistingFiles?.map(f => f.path) || [];
-          
-          if (directory) {
-            const normalizedDir = directory.replace(/^\/|\/$/g, '');
-            files = files.filter(f => f.includes(normalizedDir));
-          }
-          
-          const toolResult = {
-            directory: directory || '/',
-            files,
-            count: files.length,
-            message: `Found ${files.length} files. Use these exact paths for imports.`,
-          };
-          
-          logToolCall({
-            agentName: AGENT_NAME,
-            toolName: 'list_files',
-            toolArgs: { directory },
-            toolResult,
-          });
-          
-          return toolResult;
-        },
-      },
-      grep_files: {
-        description: 'Search for a pattern (text or regex) across all files in the project. Use this to find imports, function definitions, component usages, or any code patterns.',
-        inputSchema: zodSchema(z.object({
-          pattern: z.string().describe('The text or regex pattern to search for (e.g., "InvoiceTable", "export function", "import.*from")'),
-          filePattern: z.string().optional().describe('Optional glob pattern to filter files (e.g., "*.tsx", "components/*"). Leave empty to search all files.'),
-        })),
-        execute: async ({ pattern, filePattern }: { pattern: string; filePattern?: string }) => {
-          log(`Tool called: grep_files(${pattern}, ${filePattern || 'all files'})`);
-          
-          const matches: Array<{
-            file: string;
-            line: number;
-            content: string;
-          }> = [];
-          
-          // Create regex from pattern
-          let regex: RegExp;
-          try {
-            regex = new RegExp(pattern, 'gi');
-          } catch {
-            regex = new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-          }
-          
-          // Filter files by pattern if provided
-          let filesToSearch = allExistingFiles || [];
-          if (filePattern) {
-            const normalizedPattern = filePattern.replace(/\*/g, '');
-            filesToSearch = filesToSearch.filter(f => f.path.includes(normalizedPattern));
-          }
-          
-          // Search through files
-          for (const file of filesToSearch) {
-            const lines = file.content.split('\n');
-            for (let i = 0; i < lines.length; i++) {
-              if (regex.test(lines[i])) {
-                matches.push({
-                  file: file.path,
-                  line: i + 1,
-                  content: lines[i].trim().substring(0, 200),
-                });
-                if (matches.filter(m => m.file === file.path).length >= 5) break;
-              }
-              regex.lastIndex = 0;
-            }
-            if (matches.length >= 50) break;
-          }
-          
-          const toolResult = {
-            pattern,
-            filePattern: filePattern || '*',
-            matches,
-            matchCount: matches.length,
-            message: matches.length > 0 
-              ? `Found ${matches.length} matches. Use these to understand the codebase patterns.`
-              : `No matches found for "${pattern}". Try a different pattern.`,
-          };
-          
-          logToolCall({
-            agentName: AGENT_NAME,
-            toolName: 'grep_files',
-            toolArgs: { pattern, filePattern },
-            toolResult: { ...toolResult, matches: `${matches.length} matches` },
-          });
-          
-          return toolResult;
-        },
-      },
-    },
+    tools: createTools,
     stopWhen: stepCountIs(5),
   });
 

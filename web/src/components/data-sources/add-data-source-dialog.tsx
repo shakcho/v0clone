@@ -47,14 +47,29 @@ export function AddDataSourceDialog({ projectId }: AddDataSourceDialogProps) {
   const [graphqlEndpoint, setGraphqlEndpoint] = useState('');
   const [graphqlSchema, setGraphqlSchema] = useState('');
   
-  // PostgreSQL
-  const [connectionString, setConnectionString] = useState('');
+  // PostgreSQL - individual connection params
+  const [pgHost, setPgHost] = useState('');
+  const [pgPort, setPgPort] = useState('5432');
+  const [pgDatabase, setPgDatabase] = useState('');
+  const [pgUsername, setPgUsername] = useState('');
+  const [pgPassword, setPgPassword] = useState('');
+  const [pgSsl, setPgSsl] = useState(false);
   const [availableSchemas, setAvailableSchemas] = useState<string[]>([]);
   const [selectedSchemas, setSelectedSchemas] = useState<string[]>(['public']);
   const [availableTables, setAvailableTables] = useState<Array<{ schema: string; table: string }>>([]);
   const [selectedTables, setSelectedTables] = useState<string[]>([]);
   const [isLoadingSchemas, setIsLoadingSchemas] = useState(false);
   const [isLoadingTables, setIsLoadingTables] = useState(false);
+  
+  // Helper to get PostgreSQL connection params
+  const getPostgresParams = () => ({
+    host: pgHost,
+    port: parseInt(pgPort, 10) || 5432,
+    database: pgDatabase,
+    username: pgUsername,
+    password: pgPassword,
+    ssl: pgSsl,
+  });
 
   // Kognitos
   const [kognitosOrgId, setKognitosOrgId] = useState('');
@@ -62,11 +77,11 @@ export function AddDataSourceDialog({ projectId }: AddDataSourceDialogProps) {
   const [kognitosApiKey, setKognitosApiKey] = useState('');
 
   const loadTables = async (schemas: string[]) => {
-    if (!connectionString || schemas.length === 0) return;
+    if (!pgHost || !pgDatabase || schemas.length === 0) return;
     
     setIsLoadingTables(true);
     try {
-      const { tables } = await dataSourcesApi.getPostgresTables(connectionString, schemas);
+      const { tables } = await dataSourcesApi.getPostgresTables(getPostgresParams(), schemas);
       setAvailableTables(tables);
       // Select all tables by default
       setSelectedTables(tables.map(t => `${t.schema}.${t.table}`));
@@ -116,7 +131,13 @@ export function AddDataSourceDialog({ projectId }: AddDataSourceDialogProps) {
     setAuthValue('');
     setGraphqlEndpoint('');
     setGraphqlSchema('');
-    setConnectionString('');
+    // PostgreSQL fields
+    setPgHost('');
+    setPgPort('5432');
+    setPgDatabase('');
+    setPgUsername('');
+    setPgPassword('');
+    setPgSsl(false);
     setAvailableSchemas([]);
     setSelectedSchemas(['public']);
     setAvailableTables([]);
@@ -129,14 +150,15 @@ export function AddDataSourceDialog({ projectId }: AddDataSourceDialogProps) {
 
   const testConnection = async () => {
     if (activeTab === 'postgresql') {
-      if (!connectionString) {
-        toast.error('Please enter a connection string');
+      if (!pgHost || !pgDatabase || !pgUsername) {
+        toast.error('Please fill in host, database, and username');
         return;
       }
 
       setConnectionStatus('testing');
       try {
-        const result = await dataSourcesApi.validatePostgres(connectionString);
+        const params = getPostgresParams();
+        const result = await dataSourcesApi.validatePostgres(params);
         if (result.valid) {
           setConnectionStatus('success');
           toast.success('Connection successful! Loading schemas...');
@@ -144,7 +166,7 @@ export function AddDataSourceDialog({ projectId }: AddDataSourceDialogProps) {
           // Fetch available schemas on successful connection
           setIsLoadingSchemas(true);
           try {
-            const { schemas } = await dataSourcesApi.getPostgresSchemas(connectionString);
+            const { schemas } = await dataSourcesApi.getPostgresSchemas(params);
             setAvailableSchemas(schemas);
             // Default to 'public' if available
             if (schemas.includes('public')) {
@@ -236,8 +258,8 @@ export function AddDataSourceDialog({ projectId }: AddDataSourceDialogProps) {
         break;
 
       case 'postgresql':
-        if (!connectionString) {
-          toast.error('Connection string is required');
+        if (!pgHost || !pgDatabase || !pgUsername) {
+          toast.error('Host, database, and username are required');
           return;
         }
         if (connectionStatus !== 'success') {
@@ -250,7 +272,12 @@ export function AddDataSourceDialog({ projectId }: AddDataSourceDialogProps) {
         }
         config = {
           type: 'postgresql',
-          connectionString,
+          host: pgHost,
+          port: parseInt(pgPort, 10) || 5432,
+          database: pgDatabase,
+          username: pgUsername,
+          password: pgPassword,
+          ssl: pgSsl || undefined,
           selectedSchemas: selectedSchemas.length > 0 ? selectedSchemas : undefined,
           selectedTables: selectedTables.length > 0 
             ? selectedTables.map(t => t.split('.')[1]) // Extract just table names
@@ -345,43 +372,106 @@ export function AddDataSourceDialog({ projectId }: AddDataSourceDialogProps) {
 
             {/* PostgreSQL */}
             <TabsContent value="postgresql" className="mt-0 space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="connectionString">Connection String</Label>
-                <div className="flex gap-2">
+              {/* Connection params grid */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="pgHost" className="text-sm">Host</Label>
                   <Input
-                    id="connectionString"
-                    type="password"
-                    placeholder="postgresql://user:password@host:5432/database"
-                    value={connectionString}
+                    id="pgHost"
+                    placeholder="localhost"
+                    value={pgHost}
                     onChange={(e) => {
-                      setConnectionString(e.target.value);
+                      setPgHost(e.target.value);
                       setConnectionStatus('idle');
-                      setAvailableSchemas([]);
-                      setAvailableTables([]);
                     }}
-                    className="flex-1"
                   />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={testConnection}
-                    disabled={connectionStatus === 'testing'}
-                  >
-                    {connectionStatus === 'testing' ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : connectionStatus === 'success' ? (
-                      <CheckCircle className="h-4 w-4 text-green-500" />
-                    ) : connectionStatus === 'error' ? (
-                      <XCircle className="h-4 w-4 text-red-500" />
-                    ) : (
-                      'Connect'
-                    )}
-                  </Button>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  Read-only access recommended. We only query table schemas.
-                </p>
+                <div className="space-y-1.5">
+                  <Label htmlFor="pgPort" className="text-sm">Port</Label>
+                  <Input
+                    id="pgPort"
+                    placeholder="5432"
+                    value={pgPort}
+                    onChange={(e) => {
+                      setPgPort(e.target.value);
+                      setConnectionStatus('idle');
+                    }}
+                  />
+                </div>
               </div>
+              
+              <div className="space-y-1.5">
+                <Label htmlFor="pgDatabase" className="text-sm">Database</Label>
+                <Input
+                  id="pgDatabase"
+                  placeholder="mydb"
+                  value={pgDatabase}
+                  onChange={(e) => {
+                    setPgDatabase(e.target.value);
+                    setConnectionStatus('idle');
+                  }}
+                />
+              </div>
+              
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="pgUsername" className="text-sm">Username</Label>
+                  <Input
+                    id="pgUsername"
+                    placeholder="postgres"
+                    value={pgUsername}
+                    onChange={(e) => {
+                      setPgUsername(e.target.value);
+                      setConnectionStatus('idle');
+                    }}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="pgPassword" className="text-sm">Password</Label>
+                  <Input
+                    id="pgPassword"
+                    type="password"
+                    placeholder="••••••••"
+                    value={pgPassword}
+                    onChange={(e) => {
+                      setPgPassword(e.target.value);
+                      setConnectionStatus('idle');
+                    }}
+                  />
+                </div>
+              </div>
+              
+              <div className="flex items-center justify-between">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <Checkbox
+                    checked={pgSsl}
+                    onCheckedChange={(checked) => {
+                      setPgSsl(!!checked);
+                      setConnectionStatus('idle');
+                    }}
+                  />
+                  <span className="text-sm text-muted-foreground">Use SSL</span>
+                </label>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={testConnection}
+                  disabled={connectionStatus === 'testing'}
+                >
+                  {connectionStatus === 'testing' ? (
+                    <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                  ) : connectionStatus === 'success' ? (
+                    <CheckCircle className="h-4 w-4 text-green-500 mr-2" />
+                  ) : connectionStatus === 'error' ? (
+                    <XCircle className="h-4 w-4 text-red-500 mr-2" />
+                  ) : null}
+                  {connectionStatus === 'success' ? 'Connected' : 'Connect'}
+                </Button>
+              </div>
+              
+              <p className="text-xs text-muted-foreground">
+                Read-only access recommended. We only query table schemas.
+              </p>
 
               {/* Schema Selection - shown after successful connection */}
               {connectionStatus === 'success' && availableSchemas.length > 0 && (

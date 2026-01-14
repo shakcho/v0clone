@@ -13,6 +13,8 @@ export interface IntentAgentContext {
   dataSourcesSummary: string;
   existingCodeSummary: string;
   chatHistorySummary: string;
+  /** Raw existing files for code search tools */
+  existingFiles?: Array<{ path: string; content: string }>;
 }
 
 /**

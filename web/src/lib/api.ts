@@ -75,22 +75,22 @@ export const dataSourcesApi = {
     }),
   getLinked: (projectId: string) =>
     fetcher<{ dataSources: DataSource[] }>(`/api/data-sources/linked/${projectId}`),
-  validatePostgres: (connectionString: string) =>
+  validatePostgres: (params: PostgreSQLConnectionParams) =>
     fetcher<{ valid: boolean; error?: string }>('/api/data-sources/postgresql/validate', {
       method: 'POST',
-      body: JSON.stringify({ connectionString }),
+      body: JSON.stringify(params),
     }),
-  getPostgresSchemas: (connectionString: string) =>
+  getPostgresSchemas: (params: PostgreSQLConnectionParams) =>
     fetcher<{ schemas: string[] }>('/api/data-sources/postgresql/schemas', {
       method: 'POST',
-      body: JSON.stringify({ connectionString }),
+      body: JSON.stringify(params),
     }),
-  getPostgresTables: (connectionString: string, schemas?: string[]) =>
+  getPostgresTables: (params: PostgreSQLConnectionParams, schemas?: string[]) =>
     fetcher<{ tables: Array<{ schema: string; table: string }> }>(
       '/api/data-sources/postgresql/tables',
       {
         method: 'POST',
-        body: JSON.stringify({ connectionString, schemas }),
+        body: JSON.stringify({ ...params, schemas }),
       }
     ),
   /** Sync PostgreSQL tables - re-introspects with selected schemas/tables */
@@ -717,10 +717,33 @@ export interface GraphQLConfig {
   headers?: Record<string, string>;
 }
 
+/** PostgreSQL connection parameters for API calls */
+export interface PostgreSQLConnectionParams {
+  host: string;
+  port: number;
+  database: string;
+  username: string;
+  password: string;
+  ssl?: boolean;
+}
+
 export interface PostgreSQLConfig {
   type: 'postgresql';
-  connectionString: string;
+  /** Database host (e.g., 'localhost', 'db.example.com') */
+  host: string;
+  /** Database port (default: 5432) */
+  port: number;
+  /** Database name */
+  database: string;
+  /** Database username */
+  username: string;
+  /** Database password */
+  password: string;
+  /** Use SSL connection */
+  ssl?: boolean;
+  /** Selected tables to include in schema */
   selectedTables?: string[];
+  /** Selected schemas to include */
   selectedSchemas?: string[];
 }
 

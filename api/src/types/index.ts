@@ -77,9 +77,31 @@ export interface GraphQLConfig {
 
 export interface PostgreSQLConfig {
   type: 'postgresql';
-  connectionString: string;
+  /** Database host (e.g., 'localhost', 'db.example.com') */
+  host: string;
+  /** Database port (default: 5432) */
+  port: number;
+  /** Database name */
+  database: string;
+  /** Database username */
+  username: string;
+  /** Database password */
+  password: string;
+  /** Use SSL connection (default: false for localhost) */
+  ssl?: boolean;
+  /** Selected tables to include in schema (empty = all) */
   selectedTables?: string[];
+  /** Selected schemas to include (default: ['public']) */
   selectedSchemas?: string[];
+}
+
+/**
+ * Build a PostgreSQL connection string from config
+ */
+export function buildPostgreSQLConnectionString(config: PostgreSQLConfig): string {
+  const { host, port, database, username, password, ssl } = config;
+  const sslParam = ssl ? '?sslmode=require' : '';
+  return `postgresql://${encodeURIComponent(username)}:${encodeURIComponent(password)}@${host}:${port}/${database}${sslParam}`;
 }
 
 // Kognitos Configuration

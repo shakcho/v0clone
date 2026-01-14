@@ -1,13 +1,26 @@
 import { Client } from 'pg';
 import type { PostgreSQLConfig, DataSourceSchema, ParsedSchema, TableSchema, ColumnSchema, ForeignKeySchema } from '../../types';
+import { buildPostgreSQLConnectionString } from '../../types';
 import { logger } from '../../lib/logger';
 
 const log = logger.child({ scope: 'postgresql-connector' });
 
+/**
+ * Build pg Client config from PostgreSQLConfig
+ */
+function buildClientConfig(config: PostgreSQLConfig) {
+  return {
+    host: config.host,
+    port: config.port,
+    database: config.database,
+    user: config.username,
+    password: config.password,
+    ssl: config.ssl ? { rejectUnauthorized: false } : false,
+  };
+}
+
 export async function introspectPostgreSQL(config: PostgreSQLConfig): Promise<DataSourceSchema> {
-  const client = new Client({
-    connectionString: config.connectionString,
-  });
+  const client = new Client(buildClientConfig(config));
 
   try {
     await client.connect();
@@ -234,13 +247,31 @@ export function generatePostgreSQLSchemaDescription(schema: DataSourceSchema): s
   return description;
 }
 
+/**
+ * PostgreSQL connection params for validation/utility functions
+ */
+export interface PostgreSQLConnectionParams {
+  host: string;
+  port: number;
+  database: string;
+  username: string;
+  password: string;
+  ssl?: boolean;
+}
+
 // Validate connection without full introspection
-export async function validatePostgreSQLConnection(connectionString: string): Promise<{ valid: boolean; error?: string }> {
-  // Log sanitized connection string (hide password)
-  const sanitizedUrl = connectionString.replace(/\/\/([^:]+):([^@]+)@/, '//$1:****@');
-  log.info({ url: sanitizedUrl }, 'Attempting connection');
+export async function validatePostgreSQLConnection(params: PostgreSQLConnectionParams): Promise<{ valid: boolean; error?: string }> {
+  // Log sanitized connection info (hide password)
+  log.info({ host: params.host, port: params.port, database: params.database, user: params.username }, 'Attempting connection');
   
-  const client = new Client({ connectionString });
+  const client = new Client({
+    host: params.host,
+    port: params.port,
+    database: params.database,
+    user: params.username,
+    password: params.password,
+    ssl: params.ssl ? { rejectUnauthorized: false } : false,
+  });
 
   try {
     await client.connect();
@@ -261,8 +292,15 @@ export async function validatePostgreSQLConnection(connectionString: string): Pr
 }
 
 // Get available schemas
-export async function getAvailableSchemas(connectionString: string): Promise<string[]> {
-  const client = new Client({ connectionString });
+export async function getAvailableSchemas(params: PostgreSQLConnectionParams): Promise<string[]> {
+  const client = new Client({
+    host: params.host,
+    port: params.port,
+    database: params.database,
+    user: params.username,
+    password: params.password,
+    ssl: params.ssl ? { rejectUnauthorized: false } : false,
+  });
 
   try {
     await client.connect();
@@ -280,10 +318,17 @@ export async function getAvailableSchemas(connectionString: string): Promise<str
 
 // Get available tables in schemas
 export async function getAvailableTables(
-  connectionString: string, 
+  params: PostgreSQLConnectionParams, 
   schemas: string[] = ['public']
 ): Promise<Array<{ schema: string; table: string }>> {
-  const client = new Client({ connectionString });
+  const client = new Client({
+    host: params.host,
+    port: params.port,
+    database: params.database,
+    user: params.username,
+    password: params.password,
+    ssl: params.ssl ? { rejectUnauthorized: false } : false,
+  });
 
   try {
     await client.connect();

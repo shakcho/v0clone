@@ -145,6 +145,21 @@ const CHART_COLORS = [
 import { format, formatDistance, parseISO, subDays, addDays } from "date-fns"
 format(new Date(), "PPP") // "April 29, 2024"
 
+### PostgreSQL - ONLY use @vercel/postgres (pre-installed):
+import { sql } from "@vercel/postgres"
+
+// Query example:
+const { rows } = await sql\`SELECT * FROM users WHERE id = \${userId}\`
+
+// Insert example:
+await sql\`INSERT INTO users (name, email) VALUES (\${name}, \${email})\`
+
+Environment variable (from .env.local):
+POSTGRES_URL=postgres://user:password@host:5432/database 
+
+NOTE: @vercel/postgres automatically reads POSTGRES_URL from environment.
+No need to pass connection config - just use the sql template tag directly.
+
 ### Toast notifications - use shadcn toast (NOT sonner!):
 import { useToast } from "@/hooks/use-toast"
 import { Toaster } from "@/components/ui/toaster"
@@ -259,53 +274,76 @@ bg-alternate-1 through bg-alternate-9  // 9 distinct colors for categories
  */
 function getCriticalRulesSection(): string {
   return `
-## CRITICAL Rules:
-1. DO NOT create files for basic UI components (Button, Card, Input, etc.) - they exist!
-2. ONLY create app-specific components (e.g., CocktailCard, RecipeList, UserProfile)
-3. Use kebab-case for file imports: @/components/ui/scroll-area (NOT scrollarea)
-4. Import pre-existing components, don't rebuild them
-5. NEVER import directly from @radix-ui/* - always use the shadcn wrapper from @/components/ui/*
-   ❌ WRONG: import { Tabs } from "@radix-ui/react-tabs"
-   ✅ CORRECT: import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
-6. NEVER use axios - ALWAYS use the native fetch API for HTTP requests
-   ❌ WRONG: import axios from "axios"; axios.get(url)
-   ✅ CORRECT: const response = await fetch(url); const data = await response.json();
-7. NEVER generate package.json - the project has all dependencies pre-installed in the template
-   The template includes: React 19, Next.js 16, Tailwind CSS v4, shadcn/ui, recharts, date-fns, lucide-react, framer-motion, etc.
-8. NEVER use sonner for toasts - use shadcn's built-in toast:
-   ❌ WRONG: import { toast } from "sonner"
-   ✅ CORRECT: import { useToast } from "@/hooks/use-toast"
-9. ALWAYS handle undefined/null/empty data states:
-   ❌ WRONG: {data.map(item => ...)} - crashes if data is undefined
-   ✅ CORRECT: {(data ?? []).map(item => ...)} or check data?.length first
-   - Add loading states (isLoading with Skeleton or Loader2)
-   - Add empty states ("No items found" message)
-   - Add error states (Alert with error message)
-   - Use optional chaining: item?.property?.nested
-10. NEVER regenerate app/layout.tsx - it already exists with correct CSS imports and error handling!
-    If you must update layout.tsx, use the CORRECT CSS import:
-    ❌ WRONG: import "@/styles/globals.css"
-    ✅ CORRECT: import "./globals.css"
-    The globals.css file is located at app/globals.css (same directory as layout.tsx)
+## CRITICAL RULES (MUST FOLLOW)
 
-## IMPORT PATH MATCHING (CRITICAL!)
-Your import paths MUST EXACTLY match the file paths in the project:
-- If file is: components/InvoiceTable.tsx → import from "@/components/InvoiceTable"
-- If file is: components/invoice-table.tsx → import from "@/components/invoice-table"
-- If file is: lib/kognitos-client.ts → import from "@/lib/kognitos-client"
+### 0) Non-negotiable behavior
+- **Do not invent files, paths, or libraries.**
+- **Prefer using what already exists** (template + project structure).
 
-BEFORE writing an import:
-1. Check the CURRENT PROJECT STRUCTURE section to see what files exist
-2. Use the EXACT file name as it appears (case-sensitive!)
-3. If unsure, use the list_files or read_file tools to verify
+### 1) Components: reuse > create
+1. **DO NOT create basic UI components** (Button, Card, Input, etc.). They already exist.
+2. **ONLY create app-specific components** (e.g., \`CocktailCard\`, \`RecipeList\`, \`UserProfile\`).
+3. **Never rebuild existing components** — import and use them.
 
-❌ WRONG: Guessing import path without checking
-   import { Component } from "@/components/my-component"  // when file is actually MyComponent.tsx
-   
-✅ CORRECT: Match the exact file name
-   import { Component } from "@/components/MyComponent"   // matches MyComponent.tsx
+### 2) Imports and file paths: exact match only
+4. **Import paths MUST exactly match file paths** (case + kebab-case included).
+   - \`components/InvoiceTable.tsx\` → \`@/components/InvoiceTable\`
+   - \`components/invoice-table.tsx\` → \`@/components/invoice-table\`
+5. **Use kebab-case for shadcn UI imports**:
+   - ✅ \`@/components/ui/scroll-area\`
+   - ❌ \`@/components/ui/scrollarea\`
+6. Before writing any import:
+   1) check **CURRENT PROJECT STRUCTURE**
+   2) match the **exact filename**
+   3) if uncertain, **verify via list_files/read_file** tools
+
+### 3) Radix + shadcn: wrapper only
+7. **NEVER import from \`@radix-ui/*\`.** Always use the shadcn wrapper from \`@/components/ui/*\`.
+   - ❌ \`import { Tabs } from "@radix-ui/react-tabs"\`
+   - ✅ \`import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"\`
+
+### 4) Networking
+8. **NEVER use axios. ALWAYS use native fetch.**
+   - ✅ \`const res = await fetch(url)\`
+   - ✅ \`const data = await res.json()\`
+
+### 5) Project template constraints
+9. **NEVER generate \`package.json\`.** Dependencies already exist (React 19, Next.js 16, Tailwind v4, shadcn/ui, recharts, date-fns, lucide-react, framer-motion, etc.)
+10. **NEVER regenerate \`app/layout.tsx\`.**
+   - If updating layout is unavoidable, CSS import MUST be:
+     - ✅ \`import "./globals.css"\`
+     - ❌ \`import "@/styles/globals.css"\`
+
+### 6) Toasts
+11. **NEVER use \`sonner\`.** Use shadcn toast hook:
+   - ✅ \`import { useToast } from "@/hooks/use-toast"\`
+
+### 7) Data safety: always handle missing states
+12. **Always handle null/undefined/empty/loading/error states.**
+   - mapping: ✅ \`(data ?? []).map(...)\` or \`data?.length\` guard
+   - loading: Skeleton / Loader2
+   - empty: “No items found”
+   - error: Alert with message
+   - access: optional chaining \`item?.a?.b\`
+
+### 8) PostgreSQL rules
+13. **Connection string source of truth:** use \`POSTGRES_URL\` from **DATA SOURCES** exactly.
+   - ❌ no placeholders
+   - ✅ copy exact value into \`.env.local\` when needed
+14. **DB library:** ONLY \`@vercel/postgres\`. No \`pg\`, Prisma, Drizzle, etc.
+   - ✅ \`import { sql } from "@vercel/postgres"\`
+   - ✅ \`const { rows } = await sql\`SELECT * FROM users WHERE id = \${userId}\`\`
+   - ✅ \`await sql\`INSERT INTO users (name, email) VALUES (\${name}, \${email})\`\`
+
+### Quick self-check before final output
+- Did I reuse existing UI components?
+- Are all imports exact matches to real files?
+- No radix direct imports? No axios? No sonner?
+- No package.json? No redoing layout.tsx?
+- Data states safe? Postgres uses @vercel/postgres + real POSTGRES_URL?
 `;
 }
+
 
 /**
  * Guidelines section
@@ -416,15 +454,24 @@ export function buildFileGenerationUserMessage(
   filePath: string,
   allPlannedFiles: FilePlan[],
   previousFiles: Array<{ path: string; content: string }>,
-  existingFiles?: Array<{ path: string; content: string }>
+  existingFiles?: Array<{ path: string; content: string }>,
+  dataSourcePrompt?: string
 ): string {
   const otherPlannedFiles = allPlannedFiles.filter(f => f.path !== filePath);
   const existingFilesList = existingFiles?.map(f => f.path) ?? [];
   
+  // Build the data source section if available
+  const dataSourceSection = dataSourcePrompt 
+    ? `## DATA SOURCES & DATABASE SCHEMA
+${dataSourcePrompt}
+
+`
+    : '';
+  
   return `## User Request
 "${userPrompt}"
 
-## CURRENT PROJECT STRUCTURE
+${dataSourceSection}## CURRENT PROJECT STRUCTURE
 These files already exist in the project. Use their EXACT import paths when importing them:
 ${existingFilesList.length > 0 ? existingFilesList.map(p => `- ${p}`).join('\n') : 'No existing files'}
 
@@ -451,10 +498,40 @@ If you need more context about the project, use the available tools:
 - **grep_files**: Search for patterns like import statements, function definitions, or component usages
 - **read_file**: Read the full content of any file you need to understand
 - **list_files**: List files in a specific directory
+- **file_search**: Search for files by name pattern
+
+## CODE DISCOVERY (CRITICAL!)
+When the user mentions specific code identifiers (method names, function names, variable names, class names, constants, etc.), you MUST search for them before generating code:
+
+### When to Search:
+- User mentions a specific method/function: "getUsersFromDatabase method uses wrong default value"
+- User references a variable or constant: "the sortBy default value is incorrect"  
+- User describes a bug in existing code: "the validation in handleSubmit is broken"
+- User wants to fix/update specific logic: "update the fetchUsers function to..."
+
+### How to Search:
+1. **Extract the identifier** from the user's request (e.g., "getUsersFromDatabase", "sortBy", "handleSubmit")
+2. **Use grep_files** to find where it's defined:
+   - For functions/methods: grep for "function getUsersFromDatabase" or "getUsersFromDatabase(" or "const getUsersFromDatabase"
+   - For variables: grep for "sortBy" to find its definition and usages
+   - For classes: grep for "class ClassName"
+3. **Use file_search** if you need to find files by name pattern
+4. **Use read_file** to read the full context of matching files
+5. **Only then** proceed to generate the update
+
+### Example:
+User says: "The getUsersFromDatabase method uses createdAt as default sortBy which doesn't match the db schema"
+
+Before generating code, you should:
+1. grep_files for "getUsersFromDatabase" to find which file contains this method
+2. read_file to see the current implementation
+3. Understand what the correct sortBy value should be based on the db schema
+4. Then generate the corrected code
+
+⚠️ DO NOT guess which file to update - ALWAYS search first when user mentions specific code!
 
 Generate the complete content for: ${filePath}
-
-Remember: Your imports MUST match the exact file paths shown in the project structure above. If a component is at \`components/MyComponent.tsx\`, the import is \`@/components/MyComponent\`, NOT \`@/components/my-component\`.`;
+`;
 }
 
 /**
