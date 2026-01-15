@@ -19,6 +19,10 @@ export const PRE_INSTALLED_DEPENDENCIES = [
   'date-fns',
   'lucide-react',
   'react-dropzone',
+  'cmdk',
+  'embla-carousel-react',
+  'react-day-picker',
+  'react-resizable-panels',
   
   // All Radix UI primitives are pre-installed via shadcn
   '@radix-ui/react-accordion',
@@ -89,5 +93,15 @@ export const SHADCN_COMPONENTS = [
   'Accordion',
   'Toast',
   'Toaster',
+  'Calendar',
+  'Carousel',
+  'Combobox',
+  'Command',
+  'ContextMenu',
+  'Menubar',
+  'NavigationMenu',
+  'Breadcrumb',
+  'Pagination',
+  'Resizable',
 ];
 

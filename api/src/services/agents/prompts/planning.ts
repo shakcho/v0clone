@@ -22,6 +22,8 @@ The project uses a Next.js template with shadcn/ui pre-installed. DO NOT plan to
 - Button, Card, Input, Label, Select, Table, Tabs, Dialog, Sheet, Badge, Skeleton
 - ScrollArea, Separator, Checkbox, RadioGroup, Alert, Avatar
 - DropdownMenu, Popover, Progress, Slider, Switch, Textarea, Tooltip, Accordion
+- Calendar, Carousel, Combobox, Command, ContextMenu
+- Menubar, NavigationMenu, Breadcrumb, Pagination, Resizable
 - Any file under components/ui/* - these ALREADY EXIST
 - **package.json** - NEVER create or modify! The template has all dependencies pre-installed
 - **app/layout.tsx** - The root layout ALREADY EXISTS with proper CSS imports and error handling. DO NOT regenerate it!

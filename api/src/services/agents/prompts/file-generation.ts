@@ -93,6 +93,16 @@ The project already has shadcn/ui components installed. USE THEM - don't create 
 | Accordion, AccordionContent, AccordionItem, AccordionTrigger | @/components/ui/accordion |
 | Toast, ToastAction, ToastClose, ToastDescription, ToastTitle | @/components/ui/toast |
 | Toaster | @/components/ui/toaster |
+| Calendar | @/components/ui/calendar |
+| Carousel, CarouselContent, CarouselItem, CarouselPrevious, CarouselNext | @/components/ui/carousel |
+| Combobox | @/components/ui/combobox |
+| Command, CommandDialog, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem, CommandShortcut, CommandSeparator | @/components/ui/command |
+| ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuCheckboxItem, ContextMenuRadioItem, ContextMenuLabel, ContextMenuSeparator, ContextMenuShortcut, ContextMenuGroup, ContextMenuPortal, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuRadioGroup | @/components/ui/context-menu |
+| Menubar, MenubarMenu, MenubarTrigger, MenubarContent, MenubarItem, MenubarSeparator, MenubarLabel, MenubarCheckboxItem, MenubarRadioGroup, MenubarRadioItem, MenubarPortal, MenubarSubContent, MenubarSubTrigger, MenubarGroup, MenubarSub, MenubarShortcut | @/components/ui/menubar |
+| NavigationMenu, NavigationMenuList, NavigationMenuItem, NavigationMenuContent, NavigationMenuTrigger, NavigationMenuLink, NavigationMenuIndicator, NavigationMenuViewport | @/components/ui/navigation-menu |
+| Breadcrumb, BreadcrumbList, BreadcrumbItem, BreadcrumbLink, BreadcrumbPage, BreadcrumbSeparator, BreadcrumbEllipsis | @/components/ui/breadcrumb |
+| Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationPrevious, PaginationNext, PaginationEllipsis | @/components/ui/pagination |
+| ResizablePanelGroup, ResizablePanel, ResizableHandle | @/components/ui/resizable |
 
 ### Hooks - Import from @/hooks/*:
 | Hook | Import Path |
@@ -335,8 +345,18 @@ function getCriticalRulesSection(): string {
    - ✅ \`const { rows } = await sql\`SELECT * FROM users WHERE id = \${userId}\`\`
    - ✅ \`await sql\`INSERT INTO users (name, email) VALUES (\${name}, \${email})\`\`
 
+### 9) Code Reuse - NEVER Duplicate
+15. **ALWAYS check "Already Generated Files" before writing any function.**
+   - If a database query function exists in lib/db.ts, IMPORT IT
+   - If a data-fetching function exists in lib/api.ts, IMPORT IT
+   - Route handlers should NEVER contain raw SQL if lib/db.ts has the query
+   - ❌ Writing \`sql\`SELECT * FROM users\`\` in both route.ts AND lib/api.ts AND lib/db.ts
+   - ✅ lib/db.ts has the query, lib/api.ts imports from db, route.ts imports from api
+
 ### Quick self-check before final output
 - Did I reuse existing UI components?
+- **Did I check previously generated files for existing functions to import?**
+- **Did I avoid duplicating SQL queries or business logic across files?**
 - Are all imports exact matches to real files?
 - No radix direct imports? No axios? No sonner?
 - No package.json? No redoing layout.tsx?
@@ -360,6 +380,67 @@ function getGuidelinesSection(): string {
 - Add helpful comments for complex logic
 - Make the UI beautiful and responsive
 - ALWAYS use native fetch() for API calls - NEVER use axios
+
+## CRITICAL: Code Architecture & Avoid Duplication
+
+### Layered Architecture (MUST FOLLOW)
+Follow this strict layering - each layer should ONLY call the layer below it:
+
+1. **Pages/Components** (\`app/*.tsx\`, \`components/*.tsx\`)
+   - Should call lib/api.ts for data fetching
+   - Use fetch() to call API routes
+   - NEVER write SQL here
+   
+2. **API Routes** (\`app/api/**/route.ts\`)
+   - Should call functions from lib/*.ts for business logic
+   - Handle HTTP request/response, validation, error responses
+   - NEVER duplicate logic that exists in lib/*.ts
+   
+3. **Library/Services** (\`lib/api.ts\`, \`lib/db.ts\`, etc.)
+   - Contains reusable business logic
+   - lib/db.ts: Database queries using @vercel/postgres
+   - lib/api.ts: Higher-level data operations (may call lib/db.ts)
+   
+### CRITICAL: Check Before You Write!
+Before implementing ANY data-fetching or business logic:
+
+1. **Review "Already Generated Files" section** - if a function exists there, IMPORT and USE it
+2. **Example of WRONG approach:**
+   \`\`\`
+   // In api/users/route.ts - WRONG: duplicating database query
+   const { rows } = await sql\`SELECT * FROM users\`
+   
+   // In lib/api.ts - WRONG: same query written again
+   const { rows } = await sql\`SELECT * FROM users\`
+   \`\`\`
+
+3. **Example of CORRECT approach:**
+   \`\`\`
+   // In lib/db.ts - database queries live here
+   export async function getUsers() {
+     const { rows } = await sql\`SELECT * FROM users\`
+     return rows
+   }
+   
+   // In lib/api.ts - uses lib/db.ts
+   import { getUsers } from './db'
+   export async function fetchUsers() {
+     return getUsers()
+   }
+   
+   // In api/users/route.ts - uses lib/api.ts
+   import { fetchUsers } from '@/lib/api'
+   export async function GET() {
+     const users = await fetchUsers()
+     return NextResponse.json({ users })
+   }
+   \`\`\`
+
+### File Generation Order Awareness
+You are generating files in sequence. **Previously generated files take precedence:**
+- If \`lib/db.ts\` was already generated with \`getUsersFromDatabase()\`, use it
+- If \`lib/api.ts\` was already generated with \`fetchUsers()\`, use it in route handlers
+- NEVER recreate a function that exists in a previously generated file
 
 ## CRITICAL: Handle Data States Properly
 
@@ -486,9 +567,17 @@ When importing from existing files, you MUST use the correct path format:
 ## Files Being Generated in This Session
 ${otherPlannedFiles.map(f => `- ${f.path} (${f.operation}): ${f.reason}`).join('\n') || 'Only this file'}
 
-## Already Generated Files (Full Content)
-Use these as reference for imports, types, and patterns:
-${previousFiles.length > 0 ? previousFiles.map(f => `### ${f.path}\n\`\`\`typescript\n${f.content}\n\`\`\``).join('\n\n') : 'None yet - you are generating the first file'}
+## Already Generated Files (CRITICAL - USE THESE!)
+⚠️ These files were already generated in this session. You MUST:
+1. **IMPORT functions from these files** instead of recreating them
+2. **Follow the same patterns/types** they define
+3. **NEVER duplicate logic** that exists in these files
+
+${previousFiles.length > 0 ? `### Available Functions to Import:
+${extractFunctionsFromFiles(previousFiles)}
+
+### Full Content:
+${previousFiles.map(f => `#### ${f.path}\n\`\`\`typescript\n${f.content}\n\`\`\``).join('\n\n')}` : 'None yet - you are generating the first file. Create reusable functions that later files can import.'}
 
 ## Existing File Contents (High Priority Files)
 ${buildExistingFilesContext(existingFiles, filePath)}
@@ -532,6 +621,51 @@ Before generating code, you should:
 
 Generate the complete content for: ${filePath}
 `;
+}
+
+/**
+ * Extract function/export names from previously generated files
+ * Makes it clearer what's available to import
+ */
+function extractFunctionsFromFiles(files: Array<{ path: string; content: string }>): string {
+  const results: string[] = [];
+  
+  for (const file of files) {
+    const exports: string[] = [];
+    
+    // Match exported functions: export async function name, export function name
+    const funcMatches = file.content.matchAll(/export\s+(?:async\s+)?function\s+(\w+)/g);
+    for (const match of funcMatches) {
+      exports.push(`${match[1]}()`);
+    }
+    
+    // Match exported const functions: export const name = 
+    const constMatches = file.content.matchAll(/export\s+const\s+(\w+)\s*=/g);
+    for (const match of constMatches) {
+      exports.push(match[1]);
+    }
+    
+    // Match exported types/interfaces
+    const typeMatches = file.content.matchAll(/export\s+(?:type|interface)\s+(\w+)/g);
+    for (const match of typeMatches) {
+      exports.push(`type ${match[1]}`);
+    }
+    
+    if (exports.length > 0) {
+      // Convert path to import path
+      const importPath = file.path
+        .replace(/^app\//, '@/')
+        .replace(/^components\//, '@/components/')
+        .replace(/^lib\//, '@/lib/')
+        .replace(/\.tsx?$/, '');
+      
+      results.push(`- From \`${importPath}\`: ${exports.join(', ')}`);
+    }
+  }
+  
+  return results.length > 0 
+    ? results.join('\n') 
+    : 'No exported functions yet';
 }
 
 /**
