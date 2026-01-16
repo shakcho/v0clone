@@ -35,12 +35,6 @@ if ! command_exists docker; then
     exit 1
 fi
 
-if ! command_exists bun; then
-    echo -e "${RED}Error: Bun is not installed${NC}"
-    echo "Install it from: https://bun.sh"
-    exit 1
-fi
-
 if ! command_exists node; then
     echo -e "${RED}Error: Node.js is not installed${NC}"
     exit 1
@@ -129,11 +123,17 @@ echo -e "${YELLOW}Installing dependencies...${NC}"
 
 echo "  Installing API dependencies..."
 cd "$ROOT_DIR/api"
-bun install --silent
+if ! npm install; then
+    echo -e "${RED}Error: Failed to install API dependencies${NC}"
+    exit 1
+fi
 
 echo "  Installing Web dependencies..."
 cd "$ROOT_DIR/web"
-npm install --silent
+if ! npm install; then
+    echo -e "${RED}Error: Failed to install Web dependencies${NC}"
+    exit 1
+fi
 
 echo -e "${GREEN}✓ Dependencies installed${NC}"
 echo ""
@@ -147,7 +147,7 @@ set -a
 source .env
 set +a
 
-bun run migrate
+npm run migrate
 
 echo -e "${GREEN}✓ Migrations completed${NC}"
 echo ""
@@ -172,7 +172,7 @@ trap cleanup SIGINT SIGTERM
 # Start API
 echo -e "${BLUE}Starting API server on port ${API_PORT}...${NC}"
 cd "$ROOT_DIR/api"
-PORT=$API_PORT WEB_PORT=$WEB_PORT bun run dev &
+PORT=$API_PORT WEB_PORT=$WEB_PORT npm run dev &
 API_PID=$!
 
 # Wait a moment for API to start
